@@ -6,6 +6,8 @@ Open the portable Windows x64 executable. The first window opens in the usable w
 
 Select **Music** or **Video** in the sidebar. Pick **Single** or **Playlist**, paste a public YouTube or YouTube Music link, and choose the destination. **Tools** shows which binaries the app will use. **About** lists the maintainer and upstream projects.
 
+Music and Video each remember their own save folder. Use **Browse…** in either tab to change its folder for both single downloads and playlists. After upgrading from a shared save folder, both tabs start with that folder until you choose a different one for each tab.
+
 ## Download tools
 
 The app checks Windows’ current machine and user PATH when it starts, when you select **Recheck PATH**, and before starting a download. If Windows PATH contains several working copies, the app prefers the newest comparable version and uses PATH order for ties and incomparable build labels. The process PATH and common install folders provide fallback sources. FFprobe beside the selected FFmpeg takes precedence so the pair can be used together.

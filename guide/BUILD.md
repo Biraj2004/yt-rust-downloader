@@ -15,7 +15,7 @@ cargo run --locked
 pwsh -File packaging/package.ps1 -Portable
 ```
 
-This writes a versioned Windows x64 EXE, SHA-256 checksum, and dependency license notice under the root `executables/` folder. The executable starts directly from any writable or read-only location. Downloaded tools and preferences use Windows Local AppData. The portable EXE is unsigned. Use the current `1.0.0` version and increment the patch component for subsequent updates. Update `Cargo.toml` and regenerate `Cargo.lock` before building.
+This writes a versioned Windows x64 EXE, SHA-256 checksum, and dependency license notice under the root `executables/` folder. The executable starts directly from any writable or read-only location. Downloaded tools and preferences use Windows Local AppData. The portable EXE is unsigned. For subsequent updates, increment the patch version in `Cargo.toml` and regenerate `Cargo.lock` before building.
 
 The optional per-user Inno Setup package is built by running the script without `-Portable`. Set `-Compiler C:\path\to\ISCC.exe` if the compiler is outside standard install folders. Setup files go to `dist/`.
 

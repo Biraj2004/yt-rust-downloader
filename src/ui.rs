@@ -96,8 +96,14 @@ impl Page {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PickerTarget {
+    Destination(Media),
+    Tool(Kind),
+}
+
 type Picker = (
-    Option<Kind>,
+    PickerTarget,
     mpsc::Receiver<std::io::Result<Option<PathBuf>>>,
 );
 
@@ -216,12 +222,12 @@ impl App {
         });
     }
 
-    fn choose(&mut self, ctx: &Context, kind: Option<Kind>) {
+    fn choose(&mut self, ctx: &Context, target: PickerTarget) {
         let (tx, rx) = mpsc::channel();
         let owner = self.owner;
-        let initial = match kind {
-            None => self.settings.destination.clone(),
-            Some(kind) => self
+        let initial = match target {
+            PickerTarget::Destination(media) => self.settings.destination(media).to_owned(),
+            PickerTarget::Tool(kind) => self
                 .tools
                 .get(kind)
                 .and_then(|tool| tool.path.parent())
@@ -230,10 +236,14 @@ impl App {
         };
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let _ = tx.send(dialog::pick(owner, kind.is_none(), &initial));
+            let _ = tx.send(dialog::pick(
+                owner,
+                matches!(target, PickerTarget::Destination(_)),
+                &initial,
+            ));
             ctx.request_repaint();
         });
-        self.picker = Some((kind, rx));
+        self.picker = Some((target, rx));
     }
 
     fn save(&mut self) {
@@ -277,8 +287,8 @@ impl App {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        if let Some((kind, rx)) = &self.picker {
-            let kind = *kind;
+        if let Some((target, rx)) = &self.picker {
+            let target = *target;
             let result = match rx.try_recv() {
                 Ok(result) => result,
                 Err(mpsc::TryRecvError::Empty) => return,
@@ -287,8 +297,8 @@ impl App {
                 }
             };
             self.picker = None;
-            match (kind, result) {
-                (Some(kind), Ok(Some(file))) => {
+            match (target, result) {
+                (PickerTarget::Tool(kind), Ok(Some(file))) => {
                     if file
                         .file_name()
                         .is_some_and(|name| name.eq_ignore_ascii_case(kind.executable()))
@@ -302,16 +312,16 @@ impl App {
                             format!("Choose the {} executable.", kind.executable());
                     }
                 }
-                (None, Ok(Some(path))) => {
-                    self.settings.destination = path;
+                (PickerTarget::Destination(media), Ok(Some(path))) => {
+                    self.settings.set_destination(media, path);
                     self.message.clear();
                     self.save();
                 }
-                (Some(_), Err(error)) => {
+                (PickerTarget::Tool(_), Err(error)) => {
                     self.tools_error = true;
                     self.tools_message = error.to_string();
                 }
-                (None, Err(error)) => self.message = error.to_string(),
+                (PickerTarget::Destination(_), Err(error)) => self.message = error.to_string(),
                 (_, Ok(None)) => {}
             }
         }
@@ -342,8 +352,10 @@ impl App {
     }
 
     fn start(&mut self, ctx: &Context, media: Media) {
-        if !self.settings.destination.is_dir() {
-            self.message = "Choose a download folder first.".into();
+        let destination = self.settings.destination(media);
+        if !destination.is_dir() {
+            self.message =
+                "The save folder is unavailable. Reconnect it or choose another folder.".into();
             return;
         }
         let (link, playlist) = if media == Media::Music {
@@ -362,7 +374,7 @@ impl App {
         self.download = Some(Download::start(
             Request {
                 source,
-                destination: self.settings.destination.clone(),
+                destination: destination.to_owned(),
                 media,
                 naming: self.settings.naming,
                 video: self.settings.video.unwrap_or_default(),
@@ -481,12 +493,20 @@ Downloader",
                 self.message.clear();
             }
             ui.add_space(12.0);
-            ui.label(RichText::new("Save to").strong());
+            ui.label(
+                RichText::new(if video {
+                    "Save videos to"
+                } else {
+                    "Save music to"
+                })
+                .strong(),
+            );
             ui.horizontal(|ui| {
-                let path = if self.settings.destination.as_os_str().is_empty() {
+                let destination = self.settings.destination(media);
+                let path = if destination.as_os_str().is_empty() {
                     "Choose a folder".to_owned()
                 } else {
-                    self.settings.destination.display().to_string()
+                    destination.display().to_string()
                 };
                 let width = (ui.available_width() - 93.0).max(80.0);
                 ui.allocate_ui_with_layout(
@@ -502,7 +522,7 @@ Downloader",
                     .add_enabled(self.picker.is_none(), Button::new("Browse…"))
                     .clicked()
                 {
-                    self.choose(ctx, None);
+                    self.choose(ctx, PickerTarget::Destination(media));
                 }
             });
             ui.add_space(12.0);
@@ -788,7 +808,7 @@ Downloader",
                     .add_enabled(enabled, Button::new(format!("Locate {}…", kind.name())))
                     .clicked()
                 {
-                    self.choose(ctx, Some(kind));
+                    self.choose(ctx, PickerTarget::Tool(kind));
                 }
             });
             if let Some(tool) = details {
