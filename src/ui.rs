@@ -10,8 +10,7 @@ use std::{
 };
 
 use eframe::egui::{
-    self, Align, Button, Color32, Context, Frame, Layout, Margin, Pos2, Rect, RichText, Stroke,
-    TextEdit, Ui, vec2,
+    self, Align, Context, Frame, Layout, Margin, RichText, Stroke, TextEdit, Ui, pos2, vec2,
 };
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -19,23 +18,17 @@ use crate::{
     dialog,
     download::{Download, Progress},
     managed::{self, Package},
-    placement::Placement,
+    placement::{Limits, Placement},
     request::{Media, Naming, Request, Source},
     settings::Settings,
+    storage::{self, FolderStats},
     tools::{Kind, Tools},
     video::{Codec, Container, Quality},
 };
 
-const BACK: Color32 = Color32::from_rgb(20, 21, 23);
-const RAIL: Color32 = Color32::from_rgb(27, 28, 31);
-const FIELD: Color32 = Color32::from_rgb(35, 37, 41);
-const RULE: Color32 = Color32::from_rgb(52, 54, 59);
-const TEXT: Color32 = Color32::from_rgb(245, 242, 243);
-const DIM: Color32 = Color32::from_rgb(178, 179, 186);
-const ROSE: Color32 = Color32::from_rgb(252, 160, 174);
-const ROSE_BG: Color32 = Color32::from_rgb(67, 42, 49);
-const GREEN: Color32 = Color32::from_rgb(157, 209, 178);
-const RED: Color32 = Color32::from_rgb(255, 165, 161);
+mod design;
+
+use design::*;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Page {
@@ -58,40 +51,12 @@ impl Page {
         }
     }
 
-    fn line_icon(self, ui: &Ui, origin: Pos2, color: Color32) {
-        let p = ui.painter();
-        let line = Stroke::new(1.5_f32, color);
-        let at = |x, y| origin + vec2(x, y);
+    fn icon(self) -> Icon {
         match self {
-            Self::Music => {
-                p.line_segment([at(6.0, 12.0), at(6.0, 3.5)], line);
-                p.line_segment([at(6.0, 3.5), at(14.0, 1.5)], line);
-                p.line_segment([at(14.0, 1.5), at(14.0, 10.0)], line);
-                p.circle_filled(at(3.8, 12.6), 2.4, color);
-                p.circle_filled(at(11.7, 10.7), 2.4, color);
-            }
-            Self::Video => {
-                p.rect_stroke(
-                    Rect::from_min_size(at(0.5, 2.0), vec2(16.0, 12.0)),
-                    2.0,
-                    line,
-                );
-                p.add(egui::Shape::closed_line(
-                    vec![at(6.5, 5.0), at(11.0, 8.0), at(6.5, 11.0)],
-                    line,
-                ));
-            }
-            Self::Tools => {
-                for (y, x) in [(3.0, 5.0), (8.0, 11.0), (13.0, 7.0)] {
-                    p.line_segment([at(1.0, y), at(16.0, y)], line);
-                    p.circle_filled(at(x, y), 2.3, color);
-                }
-            }
-            Self::About => {
-                p.circle_stroke(at(8.5, 8.0), 7.0, line);
-                p.circle_filled(at(8.5, 4.9), 0.95, color);
-                p.line_segment([at(8.5, 7.5), at(8.5, 11.5)], line);
-            }
+            Self::Music => Icon::Music,
+            Self::Video => Icon::Video,
+            Self::Tools => Icon::Tools,
+            Self::About => Icon::Info,
         }
     }
 }
@@ -137,6 +102,11 @@ pub struct App {
     tools_message: String,
     tools_error: bool,
     placement_dirty: Option<Instant>,
+    limits: Option<Limits>,
+    music_stats: FolderStats,
+    video_stats: FolderStats,
+    stats_rx: [Option<mpsc::Receiver<FolderStats>>; 2],
+    stats_refreshed_for_finished: bool,
 }
 
 impl App {
@@ -176,9 +146,36 @@ impl App {
             tools_message: String::new(),
             tools_error: false,
             placement_dirty: None,
+            limits: None,
+            music_stats: FolderStats::default(),
+            video_stats: FolderStats::default(),
+            stats_rx: [None, None],
+            stats_refreshed_for_finished: false,
         };
         app.check_tools(ctx);
+        app.refresh_folder_stats(ctx, Media::Music);
+        app.refresh_folder_stats(ctx, Media::Video);
         app
+    }
+
+    fn refresh_folder_stats(&mut self, ctx: &Context, media: Media) {
+        let slot = usize::from(media == Media::Video);
+        let dir = self.settings.destination(media).to_owned();
+        if !dir.is_dir() {
+            *match media {
+                Media::Music => &mut self.music_stats,
+                Media::Video => &mut self.video_stats,
+            } = FolderStats::default();
+            self.stats_rx[slot] = None;
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(storage::folder_stats(&dir));
+            ctx.request_repaint();
+        });
+        self.stats_rx[slot] = Some(rx);
     }
 
     fn check_tools(&mut self, ctx: &Context) {
@@ -304,6 +301,7 @@ impl App {
                         .is_some_and(|name| name.eq_ignore_ascii_case(kind.executable()))
                     {
                         self.settings.tools.set(kind, Some(file));
+                        self.tools_message.clear();
                         self.save();
                         self.check_tools(ctx);
                     } else {
@@ -316,6 +314,7 @@ impl App {
                     self.settings.set_destination(media, path);
                     self.message.clear();
                     self.save();
+                    self.refresh_folder_stats(ctx, media);
                 }
                 (PickerTarget::Tool(_), Err(error)) => {
                     self.tools_error = true;
@@ -324,6 +323,25 @@ impl App {
                 (PickerTarget::Destination(_), Err(error)) => self.message = error.to_string(),
                 (_, Ok(None)) => {}
             }
+        }
+        for (slot, media) in [(0, Media::Music), (1, Media::Video)] {
+            if let Some(rx) = &self.stats_rx[slot]
+                && let Ok(stats) = rx.try_recv()
+            {
+                *match media {
+                    Media::Music => &mut self.music_stats,
+                    Media::Video => &mut self.video_stats,
+                } = stats;
+                self.stats_rx[slot] = None;
+            }
+        }
+        if let Some(task) = &self.download
+            && !self.stats_refreshed_for_finished
+            && task.snapshot().finished
+        {
+            self.stats_refreshed_for_finished = true;
+            let media = task.media;
+            self.refresh_folder_stats(ctx, media);
         }
     }
 
@@ -345,13 +363,20 @@ impl App {
         }
     }
 
+    fn active_download(&self) -> Option<(Media, Progress)> {
+        let task = self.download.as_ref()?;
+        let progress = task.snapshot();
+        (!progress.finished).then_some((task.media, progress))
+    }
+
     fn busy(&self) -> bool {
-        self.download
-            .as_ref()
-            .is_some_and(|task| !task.snapshot().finished)
+        self.active_download().is_some()
     }
 
     fn start(&mut self, ctx: &Context, media: Media) {
+        if self.busy() {
+            return;
+        }
         let destination = self.settings.destination(media);
         if !destination.is_dir() {
             self.message =
@@ -371,13 +396,21 @@ impl App {
             }
         };
         self.message.clear();
+        self.stats_refreshed_for_finished = false;
+        let video_cfg = self.settings.video.unwrap_or_default();
+        let metadata = if media == Media::Music {
+            self.settings.music_metadata
+        } else {
+            video_cfg.metadata
+        };
         self.download = Some(Download::start(
             Request {
                 source,
                 destination: destination.to_owned(),
                 media,
                 naming: self.settings.naming,
-                video: self.settings.video.unwrap_or_default(),
+                metadata,
+                video: video_cfg,
             },
             self.settings.tools.clone(),
             ctx.clone(),
@@ -385,9 +418,16 @@ impl App {
     }
 
     fn navigation(&mut self, ctx: &Context) {
-        egui::SidePanel::left("navigation")
+        let active = self.active_download();
+        let tools_missing = self.scan.is_none() && !self.tools.ready();
+        let sidebar_width = if ctx.screen_rect().width() < 720.0 {
+            142.0
+        } else {
+            172.0
+        };
+        let response = egui::SidePanel::left("navigation")
             .resizable(false)
-            .exact_width(172.0)
+            .exact_width(sidebar_width)
             .frame(
                 Frame::none()
                     .fill(RAIL)
@@ -395,188 +435,361 @@ impl App {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    ui.image((self.icon.id(), vec2(29.0, 29.0)));
-                    ui.label(
-                        RichText::new(
-                            "YT Rust
-Downloader",
-                        )
-                        .size(14.0)
-                        .strong(),
-                    );
+                    ui.image((self.icon.id(), vec2(32.0, 32.0)));
+                    ui.add_space(2.0);
+                    ui.label(RichText::new("YT Rust\nDownloader").size(14.0).strong());
                 });
-                ui.add_space(23.0);
+                ui.add_space(20.0);
                 for page in Page::ALL {
                     if page == Page::Tools {
-                        ui.add_space(13.0);
+                        ui.add_space(10.0);
                         ui.separator();
-                        ui.add_space(7.0);
+                        ui.add_space(10.0);
                     }
                     let selected = self.page == page;
-                    let text = RichText::new(format!("        {}", page.label()))
-                        .color(if selected { ROSE } else { TEXT });
-                    let button = Button::new(text)
-                        .min_size(vec2(ui.available_width(), 38.0))
-                        .frame(true)
-                        .selected(selected)
-                        .rounding(6.0);
-                    let response = ui.add(button);
-                    page.line_icon(
-                        ui,
-                        response.rect.left_center() + vec2(10.0, -8.0),
-                        if selected { ROSE } else { DIM },
-                    );
-                    if response.clicked() {
+                    let dot = match page {
+                        Page::Music if active.as_ref().is_some_and(|(m, _)| *m == Media::Music) => {
+                            Some(ROSE)
+                        }
+                        Page::Video if active.as_ref().is_some_and(|(m, _)| *m == Media::Video) => {
+                            Some(ROSE)
+                        }
+                        Page::Tools if tools_missing => Some(RED),
+                        _ => None,
+                    };
+                    if nav_button(ui, page.label(), page.icon(), selected, dot).clicked() {
                         self.page = page;
                         self.message.clear();
                     }
+                    ui.add_space(2.0);
                 }
                 ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
                     ui.label(
-                        RichText::new(concat!("v", env!("CARGO_PKG_VERSION")))
+                        RichText::new(concat!("v", env!("CARGO_PKG_VERSION"), "  ·  Win x64"))
                             .color(DIM)
-                            .size(12.0),
+                            .size(11.5),
                     );
-                    if self.busy() {
-                        ui.label(RichText::new("Download running").color(ROSE).size(12.0));
+                    if let Some((media, progress)) = active {
+                        ui.add_space(6.0);
+                        let target_page = if media == Media::Music {
+                            Page::Music
+                        } else {
+                            Page::Video
+                        };
+                        let status_text = if let Some(pct) = progress.percent {
+                            format!("{} {:.0}%", target_page.label(), pct * 100.0)
+                        } else {
+                            format!("{} active", target_page.label())
+                        };
+                        let card = Frame::none()
+                            .fill(ROSE_BG)
+                            .stroke(Stroke::new(1.0_f32, ROSE.gamma_multiply(0.45)))
+                            .rounding(7.0)
+                            .inner_margin(Margin::symmetric(10.0, 6.0))
+                            .show(ui, |ui| {
+                                ui.set_min_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.spinner();
+                                    ui.label(
+                                        RichText::new(status_text).color(ROSE).size(12.0).strong(),
+                                    );
+                                });
+                            });
+                        if ui
+                            .interact(
+                                card.response.rect,
+                                ui.make_persistent_id("sidebar-active-download"),
+                                egui::Sense::click(),
+                            )
+                            .action()
+                            .on_hover_text("Jump to active download")
+                            .clicked()
+                        {
+                            self.page = target_page;
+                        }
                     }
                 });
             });
+        let right = response.response.rect.right();
+        let top = response.response.rect.top();
+        let bottom = response.response.rect.bottom();
+        ctx.layer_painter(egui::LayerId::background()).line_segment(
+            [pos2(right, top), pos2(right, bottom)],
+            Stroke::new(1.0_f32, RULE),
+        );
     }
 
     fn form(&mut self, ctx: &Context, ui: &mut Ui, media: Media) {
         let video = media == Media::Video;
-        title(
+        header(
             ui,
             if video {
                 "Download video"
             } else {
                 "Download music"
             },
+            if video {
+                "Save a YouTube video or playlist as MKV or MP4 up to 4K"
+            } else {
+                "Save tracks or playlists in best MP3 quality (VBR 0) with tags and cover art"
+            },
         );
         let busy = self.busy();
         if self.scan.is_none() && !self.tools.ready() {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Download tools need setup.").color(RED));
-                if ui.button("Open Tools").clicked() {
-                    self.page = Page::Tools;
-                }
-            });
-            ui.add_space(10.0);
-        }
-        ui.add_enabled_ui(!busy, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("Source link").strong());
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let playlist = if video {
-                        &mut self.video_playlist
-                    } else {
-                        &mut self.music_playlist
-                    };
-                    ui.selectable_value(playlist, true, "Playlist");
-                    ui.selectable_value(playlist, false, "Single");
-                });
-            });
-            let link = if video {
-                &mut self.video_link
-            } else {
-                &mut self.music_link
-            };
-            let response = ui.add_sized(
-                [ui.available_width(), 39.0],
-                TextEdit::singleline(link)
-                    .hint_text("Paste a YouTube link")
-                    .char_limit(2048)
-                    .margin(vec2(12.0, 9.0)),
+            banner(
+                ui,
+                Icon::Info,
+                RED,
+                RED_BG,
+                "Download tools need setup before saving media.",
+                |ui| {
+                    if icon_button(ui, "Open Tools", Icon::Tools, true, false).clicked() {
+                        self.page = Page::Tools;
+                    }
+                },
             );
-            if response.changed() {
-                self.message.clear();
-            }
             ui.add_space(12.0);
-            ui.label(
-                RichText::new(if video {
-                    "Save videos to"
-                } else {
-                    "Save music to"
-                })
-                .strong(),
-            );
-            ui.horizontal(|ui| {
-                let destination = self.settings.destination(media);
-                let path = if destination.as_os_str().is_empty() {
-                    "Choose a folder".to_owned()
-                } else {
-                    destination.display().to_string()
-                };
-                let width = (ui.available_width() - 93.0).max(80.0);
+        }
+
+        let ready = self.tools.ready()
+            && self.scan.is_none()
+            && self.updater.is_none()
+            && self.picker.is_none();
+        let can_submit = !busy && ready && {
+            let link = if video {
+                &self.video_link
+            } else {
+                &self.music_link
+            };
+            !link.trim().is_empty()
+        };
+        let mut submit_requested = false;
+
+        surface(ui, |ui| {
+            ui.add_enabled_ui(!busy, |ui| {
                 ui.allocate_ui_with_layout(
-                    vec2(width, 31.0),
-                    Layout::left_to_right(Align::Center),
+                    vec2(ui.available_width(), 34.0),
+                    Layout::right_to_left(Align::Center),
                     |ui| {
-                        ui.set_min_width(width);
-                        ui.add(egui::Label::new(RichText::new(&path).color(DIM)).truncate())
-                            .on_hover_text(path);
+                        let playlist = if video {
+                            &mut self.video_playlist
+                        } else {
+                            &mut self.music_playlist
+                        };
+                        segmented(ui, playlist, &[(false, "Single"), (true, "Playlist")]);
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.label(RichText::new("Source link").strong());
+                        });
                     },
                 );
-                if ui
-                    .add_enabled(self.picker.is_none(), Button::new("Browse…"))
-                    .clicked()
+                ui.add_space(4.0);
+                let link = if video {
+                    &mut self.video_link
+                } else {
+                    &mut self.music_link
+                };
+                let show_clear = !busy && !link.is_empty();
+                let response = ui
+                    .allocate_ui_with_layout(
+                        vec2(ui.available_width(), 38.0),
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            if show_clear
+                                && icon_button_with_height(ui, "", Icon::Close, true, false, 38.0)
+                                    .on_hover_text("Clear link")
+                                    .clicked()
+                            {
+                                link.clear();
+                                self.message.clear();
+                            }
+                            let input_width = ui.available_width().max(120.0);
+                            ui.add_sized(
+                                [input_width, 38.0],
+                                TextEdit::singleline(link)
+                                    .hint_text("Paste a YouTube or YouTube Music link…")
+                                    .char_limit(2048)
+                                    .margin(vec2(12.0, 9.0)),
+                            )
+                        },
+                    )
+                    .inner;
+                if response.changed() {
+                    self.message.clear();
+                }
+                if response.lost_focus()
+                    && ui.input(|input| input.key_pressed(egui::Key::Enter))
+                    && can_submit
+                {
+                    submit_requested = true;
+                }
+
+                ui.add_space(10.0);
+                let destination = self.settings.destination(media);
+                let empty_dest = destination.as_os_str().is_empty();
+                let missing_dest = !empty_dest && !destination.is_dir();
+                let stats = if video {
+                    self.video_stats
+                } else {
+                    self.music_stats
+                };
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), 22.0),
+                    Layout::right_to_left(Align::Center),
+                    |ui| {
+                        if !empty_dest && !missing_dest {
+                            let summary_text = if stats.files == 0 {
+                                "Empty folder".to_owned()
+                            } else {
+                                format!(
+                                    "{} {} · {}",
+                                    stats.files,
+                                    if stats.files == 1 { "file" } else { "files" },
+                                    storage::format_bytes(stats.bytes)
+                                )
+                            };
+                            ui.label(RichText::new(summary_text).color(DIM).size(12.0));
+                        }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(if video {
+                                    "Save videos to"
+                                } else {
+                                    "Save music to"
+                                })
+                                .strong(),
+                            );
+                        });
+                    },
+                );
+                ui.add_space(2.0);
+                let path = if empty_dest {
+                    "Choose a folder".to_owned()
+                } else {
+                    dialog::clean_path(destination)
+                };
+                if path_row(
+                    ui,
+                    &path,
+                    &path,
+                    missing_dest,
+                    "Browse…",
+                    !busy && self.picker.is_none(),
+                )
+                .clicked()
                 {
                     self.choose(ctx, PickerTarget::Destination(media));
                 }
+                if missing_dest {
+                    ui.add_space(3.0);
+                    ui.label(
+                        RichText::new("This folder is unavailable. Choose another location.")
+                            .color(RED)
+                            .size(12.5),
+                    );
+                }
+
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(8.0);
+                if video {
+                    self.video_options(ui);
+                } else {
+                    self.music_options(ui);
+                }
             });
-            ui.add_space(12.0);
-            ui.separator();
-            ui.add_space(8.0);
-            if video {
-                self.video_options(ui);
-            } else {
-                self.music_options(ui);
-            }
         });
-        ui.add_space(14.0);
+
+        if submit_requested {
+            self.start(ctx, media);
+            return;
+        }
+
+        ui.add_space(10.0);
         if !busy {
-            let ready = self.tools.ready()
-                && self.scan.is_none()
-                && self.updater.is_none()
-                && self.picker.is_none();
-            let (link, playlist) = if video {
-                (&self.video_link, self.video_playlist)
+            let playlist = if video {
+                self.video_playlist
             } else {
-                (&self.music_link, self.music_playlist)
+                self.music_playlist
             };
-            let enabled = ready && !link.trim().is_empty();
             let label = match (video, playlist) {
                 (false, false) => "Download MP3",
                 (false, true) => "Download MP3 playlist",
                 (true, false) => "Download video",
                 (true, true) => "Download video playlist",
             };
-            if ui.add_enabled(enabled, primary(label, enabled)).clicked() {
-                self.start(ctx, media);
-            }
+            ui.horizontal_wrapped(|ui| {
+                if icon_button(ui, label, Icon::Download, can_submit, true).clicked() {
+                    self.start(ctx, media);
+                }
+                if !ready && self.scan.is_none() {
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new("Set up required tools in Tools first.")
+                            .color(DIM)
+                            .size(13.0),
+                    );
+                }
+            });
         }
         if !self.message.is_empty() {
-            ui.label(RichText::new(&self.message).color(RED));
+            ui.add_space(10.0);
+            let message = self.message.clone();
+            banner(ui, Icon::Info, RED, RED_BG, &message, |ui| {
+                if icon_button_with_height(ui, "", Icon::Close, true, false, 28.0)
+                    .on_hover_text("Dismiss")
+                    .clicked()
+                {
+                    self.message.clear();
+                }
+            });
         }
-        if let Some(progress) = self.download.as_ref().map(Download::snapshot) {
-            ui.add_space(15.0);
-            self.status(ui, &progress);
+        if let Some(task) = &self.download {
+            let progress = task.snapshot();
+            if task.media == media || !progress.finished {
+                ui.add_space(10.0);
+                self.status(ui, &progress);
+            }
         }
     }
 
     fn music_options(&mut self, ui: &mut Ui) {
-        let old = self.settings.naming;
-        ui.horizontal(|ui| {
+        let old_naming = self.settings.naming;
+        let old_meta = self.settings.music_metadata;
+        ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("File name").strong());
-            ui.selectable_value(
+            ui.add_space(4.0);
+            segmented(
+                ui,
                 &mut self.settings.naming,
-                Naming::TitleArtist,
-                "Title – Artist",
+                &[
+                    (Naming::TitleArtist, "Title – Artist"),
+                    (Naming::Title, "Title only"),
+                ],
             );
-            ui.selectable_value(&mut self.settings.naming, Naming::Title, "Title only");
+            ui.add_space(8.0);
+            let example = match self.settings.naming {
+                Naming::TitleArtist => "Example: Track - Artist [id].mp3",
+                Naming::Title => "Example: Track [id].mp3",
+            };
+            ui.label(RichText::new(example).color(DIM).size(12.5));
         });
-        if old != self.settings.naming {
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("Audio").strong());
+            ui.add_space(4.0);
+            pill(
+                ui,
+                "Best MP3 quality (VBR 0)",
+                GREEN,
+                GREEN_BG,
+                GREEN.gamma_multiply(0.4),
+            );
+            ui.add_space(10.0);
+            ui.checkbox(&mut self.settings.music_metadata, "Embed metadata")
+                .action()
+                .on_hover_text("Include title, artist, album tags and embedded cover artwork.");
+        });
+        if old_naming != self.settings.naming || old_meta != self.settings.music_metadata {
             self.save();
         }
     }
@@ -584,32 +797,58 @@ Downloader",
     fn video_options(&mut self, ui: &mut Ui) {
         let old = self.settings.video.unwrap_or_default();
         let mut video = old;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Format").strong());
-            for container in [Container::Mkv, Container::Mp4] {
-                ui.selectable_value(&mut video.container, container, container.label());
-            }
-            ui.add_space(10.0);
-            ui.label(RichText::new("Resolution").strong());
-            egui::ComboBox::from_id_source("quality")
-                .width(122.0)
-                .selected_text(video.quality.label())
-                .show_ui(ui, |ui| {
-                    for quality in Quality::ALL {
-                        ui.selectable_value(&mut video.quality, quality, quality.label());
-                    }
+        egui::Grid::new("video-options-grid")
+            .num_columns(4)
+            .spacing(vec2(16.0, 10.0))
+            .show(ui, |ui| {
+                ui.label(RichText::new("Format").strong());
+                segmented(
+                    ui,
+                    &mut video.container,
+                    &[
+                        (Container::Mkv, Container::Mkv.label()),
+                        (Container::Mp4, Container::Mp4.label()),
+                    ],
+                );
+                ui.label(RichText::new("Resolution").strong());
+                egui::ComboBox::from_id_source("quality")
+                    .width(138.0)
+                    .selected_text(video.quality.label())
+                    .show_ui(ui, |ui| {
+                        for quality in Quality::ALL {
+                            ui.selectable_value(&mut video.quality, quality, quality.label())
+                                .action();
+                        }
+                    })
+                    .response
+                    .action();
+                ui.end_row();
+
+                ui.label(RichText::new("Video codec").strong());
+                let hevc_tip = "Encode with FFmpeg. Takes longer than copying the original stream.";
+                ui.horizontal(|ui| {
+                    segmented(
+                        ui,
+                        &mut video.codec,
+                        &[(Codec::Auto, "Auto"), (Codec::Hevc, "H.265")],
+                    );
+                })
+                .response
+                .on_hover_text(hevc_tip);
+                ui.label(RichText::new("Options").strong());
+                ui.horizontal_wrapped(|ui| {
+                    ui.checkbox(&mut video.metadata, "Embed metadata")
+                        .action()
+                        .on_hover_text(
+                            "Include title, uploader, chapters and embedded thumbnail artwork.",
+                        );
+                    ui.add_space(6.0);
+                    ui.checkbox(&mut video.subtitles, "Embed subtitles")
+                        .action()
+                        .on_hover_text("Include available human-authored captions.");
                 });
-        });
-        ui.add_space(5.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Video codec").strong());
-            ui.selectable_value(&mut video.codec, Codec::Auto, "Auto");
-            ui.selectable_value(&mut video.codec, Codec::Hevc, "H.265")
-                .on_hover_text("Encode with FFmpeg. This can take longer than downloading.");
-            ui.add_space(9.0);
-            ui.checkbox(&mut video.subtitles, "Embed subtitles")
-                .on_hover_text("Include available human-authored captions.");
-        });
+                ui.end_row();
+            });
         if video != old {
             self.settings.video = Some(video);
             self.save();
@@ -617,90 +856,240 @@ Downloader",
     }
 
     fn status(&mut self, ui: &mut Ui, progress: &Progress) {
-        ui.separator();
-        ui.add_space(6.0);
         let task = self.download.as_ref().expect("download status");
-        let cancelling = task.cancel.load(Ordering::Relaxed) && !progress.finished;
-        ui.horizontal(|ui| {
-            if !progress.finished && progress.percent.is_none() {
-                ui.spinner();
-            }
-            let phase = if cancelling {
-                "Cancelling…"
-            } else {
-                progress.phase
-            };
-            ui.label(
-                RichText::new(phase)
-                    .strong()
-                    .color(if progress.error { RED } else { TEXT }),
+        let cancelled = task.cancel.load(Ordering::Relaxed);
+        let phase = if cancelled && !progress.finished {
+            "Cancelling…"
+        } else {
+            progress.phase
+        };
+        let (icon, color) = if progress.error {
+            (Icon::Info, RED)
+        } else if cancelled {
+            (Icon::Pause, DIM)
+        } else if progress.finished {
+            (Icon::Check, GREEN)
+        } else {
+            (Icon::Download, ROSE)
+        };
+        surface(ui, |ui| {
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), 34.0),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    if !progress.finished {
+                        if icon_button(
+                            ui,
+                            if cancelled { "Cancelling…" } else { "Cancel" },
+                            Icon::Close,
+                            !cancelled,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            task.cancel.store(true, Ordering::Relaxed);
+                        }
+                    } else if let Some(dir) = &progress.directory {
+                        let clean_dir = dialog::clean_path(dir);
+                        if icon_button(ui, "Open folder", Icon::Folder, true, false)
+                            .on_hover_text(&clean_dir)
+                            .clicked()
+                            && let Err(error) = dialog::open_folder(dir)
+                        {
+                            self.message = error.to_string();
+                            ui.ctx().request_repaint();
+                        }
+                    }
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(vec2(ICON_BOX, ICON_BOX), egui::Sense::hover());
+                        icon.paint(ui, rect.min, color);
+                        ui.label(RichText::new(phase).size(15.5).strong().color(color));
+                        if !progress.finished && !cancelled && progress.percent.is_none() {
+                            ui.spinner();
+                        }
+                        let tag = match (task.media, task.playlist) {
+                            (Media::Music, false) => "Music",
+                            (Media::Music, true) => "Music playlist",
+                            (Media::Video, false) => "Video",
+                            (Media::Video, true) => "Video playlist",
+                        };
+                        pill(ui, tag, DIM, FIELD, RULE);
+                        if task.playlist
+                            && !progress.finished
+                            && let Some(idx) = progress.item_index
+                        {
+                            let counter = match progress.item_total {
+                                Some(total) => format!("Item {idx} / {total}"),
+                                None => format!("Item {idx}"),
+                            };
+                            pill(ui, &counter, ROSE, ROSE_BG, ROSE.gamma_multiply(0.4));
+                        }
+                    });
+                },
             );
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if !progress.finished
-                    && ui.add_enabled(!cancelling, Button::new("Cancel")).clicked()
-                {
-                    task.cancel.store(true, Ordering::Relaxed);
-                }
-                if progress.finished
-                    && let Some(dir) = &progress.directory
-                    && ui.button("Open folder").clicked()
-                    && let Err(error) = dialog::open_folder(dir)
-                {
-                    self.message = error.to_string();
-                }
-            });
+
+            if !progress.title.is_empty() && (!progress.finished || !task.playlist) {
+                ui.add_space(4.0);
+                ui.add(egui::Label::new(RichText::new(&progress.title).color(TEXT)).truncate())
+                    .on_hover_text(&progress.title);
+            } else if progress.finished
+                && task.playlist
+                && let Some(dir) = &progress.directory
+                && let Some(name) = dir.file_name()
+            {
+                let folder_name = name.to_string_lossy().into_owned();
+                ui.add_space(4.0);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("Playlist folder: {folder_name}")).color(DIM),
+                    )
+                    .truncate(),
+                )
+                .on_hover_text(dialog::clean_path(dir));
+            }
+
+            if let Some(percent) = progress.percent {
+                ui.add_space(6.0);
+                ui.add(
+                    egui::ProgressBar::new(percent)
+                        .fill(ROSE)
+                        .desired_height(8.0)
+                        .show_percentage(),
+                );
+            }
+
+            if task.playlist
+                && let Some(overall) = progress.playlist_fraction()
+                && !progress.finished
+                && let Some(total) = progress.item_total
+            {
+                let done = (progress.added + progress.skipped + progress.failed).min(total);
+                ui.add_space(4.0);
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), 16.0),
+                    Layout::right_to_left(Align::Center),
+                    |ui| {
+                        ui.label(
+                            RichText::new(format!(
+                                "Playlist {:.0}% ({done} / {total})",
+                                overall * 100.0
+                            ))
+                            .color(DIM)
+                            .size(11.5),
+                        );
+                        let bar_w = ui.available_width().max(80.0);
+                        ui.add_sized(
+                            [bar_w, 5.0],
+                            egui::ProgressBar::new(overall)
+                                .fill(ROSE.gamma_multiply(0.72))
+                                .desired_height(5.0),
+                        );
+                    },
+                );
+            }
+
+            let counts = summary(progress);
+            let transferred = progress.transferred.trim();
+            let speed = progress.speed.trim();
+            if counts.iter().any(Option::is_some) || !transferred.is_empty() || !speed.is_empty() {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    for (index, count) in counts.into_iter().enumerate() {
+                        if let Some(count) = count {
+                            let (fg, bg, border) = match index {
+                                0 => (GREEN, GREEN_BG, GREEN.gamma_multiply(0.4)),
+                                2 => (RED, RED_BG, RED.gamma_multiply(0.45)),
+                                _ => (DIM, FIELD, RULE),
+                            };
+                            pill(ui, &count, fg, bg, border);
+                        }
+                    }
+                    if !transferred.is_empty() {
+                        pill(ui, transferred, DIM, FIELD, RULE);
+                    }
+                    if !speed.is_empty() {
+                        pill(ui, speed, ROSE, ROSE_BG, ROSE.gamma_multiply(0.4));
+                    }
+                });
+            }
+
+            if progress.finished && progress.error && !progress.diagnostic.is_empty() {
+                ui.add_space(8.0);
+                Frame::none()
+                    .fill(RED_BG)
+                    .stroke(Stroke::new(1.0_f32, RED.gamma_multiply(0.4)))
+                    .rounding(7.0)
+                    .inner_margin(Margin::same(10.0))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&progress.diagnostic).color(RED).size(13.0),
+                            )
+                            .wrap()
+                            .selectable(true),
+                        );
+                    });
+            }
         });
-        if !progress.finished && !progress.title.is_empty() {
-            ui.add(egui::Label::new(&progress.title).truncate())
-                .on_hover_text(&progress.title);
-        }
-        if let Some(percent) = progress.percent {
-            ui.add(egui::ProgressBar::new(percent).fill(ROSE).show_percentage());
-        }
-        ui.horizontal_wrapped(|ui| {
-            ui.label(
-                RichText::new(format!(
-                    "{} saved  ·  {} already present",
-                    progress.added, progress.skipped
-                ))
-                .color(DIM),
-            );
-            if !progress.speed.is_empty() {
-                ui.label(RichText::new(progress.speed.trim()).color(DIM));
-            }
-            if progress.failed > 0 {
-                ui.label(RichText::new(format!("{} errors", progress.failed)).color(RED));
-            }
-        });
-        if progress.finished && progress.error && !progress.diagnostic.is_empty() {
-            ui.add(
-                egui::Label::new(RichText::new(&progress.diagnostic).color(RED))
-                    .wrap()
-                    .selectable(true),
-            );
-        }
     }
 
     fn tools_page(&mut self, ctx: &Context, ui: &mut Ui) {
-        title(ui, "Download tools");
+        header(
+            ui,
+            "Download tools",
+            "Verify or install yt-dlp, FFmpeg, FFprobe and the YouTube JavaScript runtime",
+        );
+
         if let Some(worker) = &self.updater {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.label(&worker.label);
-                let cancelling = worker.cancel.load(Ordering::Relaxed);
-                if ui.add_enabled(!cancelling, Button::new("Cancel")).clicked() {
-                    worker.cancel.store(true, Ordering::Relaxed);
+            let cancelling = worker.cancel.load(Ordering::Relaxed);
+            surface(ui, |ui| {
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), 34.0),
+                    Layout::right_to_left(Align::Center),
+                    |ui| {
+                        if icon_button(
+                            ui,
+                            if cancelling {
+                                "Cancelling…"
+                            } else {
+                                "Cancel"
+                            },
+                            Icon::Close,
+                            !cancelling,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            worker.cancel.store(true, Ordering::Relaxed);
+                        }
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.spinner();
+                            ui.label(RichText::new(&worker.label).strong());
+                        });
+                    },
+                );
+            });
+            ui.add_space(10.0);
+        }
+
+        if !self.tools_message.is_empty() {
+            let message = self.tools_message.clone();
+            let (icon, color, bg) = if self.tools_error {
+                (Icon::Info, RED, RED_BG)
+            } else {
+                (Icon::Check, GREEN, GREEN_BG)
+            };
+            banner(ui, icon, color, bg, &message, |ui| {
+                if icon_button_with_height(ui, "", Icon::Close, true, false, 28.0)
+                    .on_hover_text("Dismiss")
+                    .clicked()
+                {
+                    self.tools_message.clear();
                 }
             });
-        }
-        if !self.tools_message.is_empty() {
-            ui.label(
-                RichText::new(&self.tools_message).color(if self.tools_error {
-                    RED
-                } else {
-                    GREEN
-                }),
-            );
+            ui.add_space(10.0);
         }
 
         let available =
@@ -714,130 +1103,188 @@ Downloader",
                     .any(|kind| package.contains(kind) && self.tools.get(kind).is_none()),
             })
             .collect();
-        ui.horizontal(|ui| {
-            if ui
-                .add_enabled(available, Button::new("Recheck PATH"))
-                .clicked()
-            {
-                self.check_tools(ctx);
-            }
-            if self.scan.is_some() {
-                ui.spinner();
-            }
-            if available
-                && !missing.is_empty()
-                && ui.add(primary("Set up missing tools", true)).clicked()
-            {
-                self.update_packages(ctx, missing);
-            }
-        });
-        ui.add_space(7.0);
+
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 38.0),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                if available && !missing.is_empty() {
+                    if icon_button(ui, "Set up missing tools", Icon::Download, true, true).clicked()
+                    {
+                        self.update_packages(ctx, missing);
+                    }
+                } else if self.scan.is_none() && self.tools.ready() {
+                    pill(
+                        ui,
+                        "All required tools ready",
+                        GREEN,
+                        GREEN_BG,
+                        GREEN.gamma_multiply(0.45),
+                    );
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    if icon_button(ui, "Recheck PATH", Icon::Refresh, available, false).clicked() {
+                        self.check_tools(ctx);
+                    }
+                    if self.scan.is_some() {
+                        ui.spinner();
+                        ui.label(RichText::new("Scanning tools…").color(DIM).size(13.0));
+                    } else if self.busy() {
+                        ui.label(
+                            RichText::new("Tool actions are locked while a download is running.")
+                                .color(DIM)
+                                .size(13.0),
+                        );
+                    }
+                });
+            },
+        );
+
+        ui.add_space(12.0);
         for package in Package::ALL {
-            ui.separator();
-            ui.add_space(6.0);
-            self.tool_package(ui, ctx, package, available);
-            ui.add_space(7.0);
+            surface(ui, |ui| self.tool_package(ui, ctx, package, available));
+            ui.add_space(10.0);
         }
-        ui.label(RichText::new("App-managed tools update here. Update Windows PATH tools through the installer or package manager you used.").size(13.0).color(DIM));
+        ui.label(
+            RichText::new("App-managed tools update here. Update Windows PATH tools through the installer or package manager you used.")
+                .size(12.5)
+                .color(DIM),
+        );
     }
 
     fn tool_package(&mut self, ui: &mut Ui, ctx: &Context, package: Package, enabled: bool) {
-        let primary = match package {
-            Package::Ytdlp => Kind::Ytdlp,
-            Package::Ffmpeg => Kind::Ffmpeg,
-            Package::Deno => Kind::Deno,
+        let (primary, role) = match package {
+            Package::Ytdlp => (Kind::Ytdlp, "Media retrieval"),
+            Package::Ffmpeg => (Kind::Ffmpeg, "Muxing, conversion & tagging"),
+            Package::Deno => (Kind::Deno, "YouTube JavaScript runtime"),
         };
         let existing = self.tools.get(primary);
-        let action = match existing {
-            Some(tool) if tool.source == "App managed" => "Check for update",
-            Some(_) => "Use managed copy",
-            None => "Install",
+        let (action, action_icon) = match existing {
+            Some(tool) if tool.source == "App managed" => ("Check for update", Icon::Refresh),
+            Some(_) => ("Use managed copy", Icon::Download),
+            None => ("Install", Icon::Download),
         };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(package.label()).size(16.0).strong());
-            if ui
-                .add_enabled(enabled, Button::new(action))
-                .on_hover_text("Downloads a verified copy into the app’s local tools directory.")
-                .clicked()
-            {
-                self.update_packages(ctx, vec![package]);
-            }
-            if self.settings.tools.has_override(package)
-                && ui
-                    .add_enabled(enabled, Button::new("Use Windows PATH"))
-                    .clicked()
-            {
-                self.settings.tools.auto(package);
-                self.save();
-                self.check_tools(ctx);
-            }
-        });
-        for kind in Kind::ALL.into_iter().filter(|kind| package.contains(*kind)) {
-            let details = self.tools.get(kind).cloned();
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - 146.0).max(90.0);
-                ui.allocate_ui_with_layout(
-                    vec2(width, 31.0),
-                    Layout::left_to_right(Align::Center),
-                    |ui| {
-                        ui.set_min_width(width);
-                        if let Some(tool) = &details {
-                            let line = format!("{}   ·   {}", tool.version, tool.source);
-                            ui.add(
-                                egui::Label::new(RichText::new(&line).color(GREEN).size(13.0))
-                                    .truncate(),
-                            )
-                            .on_hover_text(line);
-                        } else {
-                            ui.add(
-                                egui::Label::new(
-                                    RichText::new(if self.scan.is_some() {
-                                        "Checking…"
-                                    } else {
-                                        self.tools.issue(kind)
-                                    })
-                                    .color(DIM)
-                                    .size(13.0),
-                                )
-                                .truncate(),
-                            );
-                        }
-                    },
-                );
-                if ui
-                    .add_enabled(enabled, Button::new(format!("Locate {}…", kind.name())))
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 34.0),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                if icon_button(ui, action, action_icon, enabled, false)
+                    .on_hover_text(
+                        "Downloads a verified copy into the app’s local tools directory.",
+                    )
                     .clicked()
                 {
-                    self.choose(ctx, PickerTarget::Tool(kind));
+                    self.update_packages(ctx, vec![package]);
                 }
-            });
-            if let Some(tool) = details {
-                let path = tool.path.display().to_string();
-                ui.add(
-                    egui::Label::new(RichText::new(&path).monospace().color(DIM).size(12.0))
-                        .truncate(),
-                )
-                .on_hover_text(&path)
-                .context_menu(|ui| {
-                    if ui.button("Copy path").clicked() {
-                        ui.output_mut(|output| output.copied_text = path.clone());
-                        ui.close_menu();
-                    }
+                if self.settings.tools.has_override(package)
+                    && icon_button(ui, "Use Windows PATH", Icon::Tools, enabled, false).clicked()
+                {
+                    self.settings.tools.auto(package);
+                    self.tools_message.clear();
+                    self.save();
+                    self.check_tools(ctx);
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.label(RichText::new(package.label()).size(16.0).strong());
+                    ui.label(RichText::new(role).size(12.5).color(DIM));
                 });
+            },
+        );
+
+        for kind in Kind::ALL.into_iter().filter(|kind| package.contains(*kind)) {
+            ui.add_space(6.0);
+            let details = self.tools.get(kind).cloned();
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), 34.0),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    if icon_button(
+                        ui,
+                        &format!("Locate {}…", kind.name()),
+                        Icon::Folder,
+                        enabled,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        self.choose(ctx, PickerTarget::Tool(kind));
+                    }
+                    let avail = ui.available_width().max(80.0);
+                    ui.allocate_ui_with_layout(
+                        vec2(avail, 28.0),
+                        Layout::left_to_right(Align::Center),
+                        |ui| {
+                            ui.set_min_width(avail);
+                            if package == Package::Ffmpeg {
+                                pill(ui, kind.name(), DIM, FIELD, RULE);
+                            }
+                            if let Some(tool) = &details {
+                                let line = format!("{}  ·  {}", tool.version, tool.source);
+                                ui.add(
+                                    egui::Label::new(RichText::new(&line).color(GREEN).size(13.0))
+                                        .truncate(),
+                                )
+                                .on_hover_text(line);
+                            } else if self.scan.is_some() {
+                                ui.label(RichText::new("Checking…").color(DIM).size(13.0));
+                            } else {
+                                let issue = self.tools.issue(kind);
+                                ui.add(
+                                    egui::Label::new(RichText::new(issue).color(RED).size(13.0))
+                                        .truncate(),
+                                )
+                                .on_hover_text(issue);
+                            }
+                        },
+                    );
+                },
+            );
+            if let Some(tool) = details {
+                let path = dialog::clean_path(&tool.path);
+                ui.add_space(2.0);
+                Frame::none()
+                    .fill(FIELD)
+                    .stroke(Stroke::new(1.0_f32, RULE))
+                    .rounding(6.0)
+                    .inner_margin(Margin::symmetric(10.0, 4.0))
+                    .show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(&path).monospace().color(DIM).size(12.0),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(format!("{path}\nRight-click to copy path"))
+                        .context_menu(|ui| {
+                            if ui.button("Copy path").action().clicked() {
+                                ui.output_mut(|output| output.copied_text = path.clone());
+                                ui.close_menu();
+                            }
+                        });
+                    });
             }
         }
+
         if package == Package::Deno
             && let Some(("node", tool)) = &self.tools.runtime
         {
-            ui.label(
-                RichText::new(format!(
-                    "Active runtime: Node.js {} · {}",
-                    tool.version, tool.source
-                ))
-                .size(13.0)
-                .color(GREEN),
-            )
-            .on_hover_text(tool.path.display().to_string());
+            ui.add_space(6.0);
+            let runtime_path = dialog::clean_path(&tool.path);
+            ui.horizontal_wrapped(|ui| {
+                pill(
+                    ui,
+                    &format!(
+                        "Active fallback: Node.js {} · {}",
+                        tool.version, tool.source
+                    ),
+                    GREEN,
+                    GREEN_BG,
+                    GREEN.gamma_multiply(0.4),
+                );
+            })
+            .response
+            .on_hover_text(runtime_path);
         }
     }
 }
@@ -848,6 +1295,13 @@ fn style(ctx: &Context) -> egui::Style {
     style.spacing.item_spacing = vec2(9.0, 6.0);
     style.spacing.button_padding = vec2(10.0, 6.0);
     style.spacing.interact_size.y = 31.0;
+    style.spacing.scroll = egui::style::ScrollStyle::solid();
+    style.spacing.scroll.floating = false;
+    style.spacing.scroll.bar_width = 7.0;
+    style.spacing.scroll.bar_inner_margin = 9.0;
+    style.spacing.scroll.bar_outer_margin = 2.0;
+    style.spacing.scroll.handle_min_length = 28.0;
+
     style.visuals = egui::Visuals::dark();
     let visuals = &mut style.visuals;
     visuals.override_text_color = Some(TEXT);
@@ -859,12 +1313,16 @@ fn style(ctx: &Context) -> egui::Style {
     visuals.selection.stroke = Stroke::new(1.0_f32, ROSE);
     visuals.widgets.inactive.weak_bg_fill = FIELD;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, RULE);
-    visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(50, 48, 54);
+    visuals.widgets.hovered.weak_bg_fill = SURFACE_HOVER;
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, DIM);
     visuals.widgets.active.weak_bg_fill = ROSE_BG;
+    visuals.widgets.active.bg_fill = ROSE_BG;
+    visuals.widgets.open.weak_bg_fill = FIELD;
+    visuals.widgets.hovered.expansion = 0.0;
+    visuals.widgets.active.expansion = 0.0;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ROSE);
     for (name, size) in [
-        (egui::TextStyle::Body, 15.0),
+        (egui::TextStyle::Body, 14.5),
         (egui::TextStyle::Button, 14.0),
         (egui::TextStyle::Small, 12.0),
     ] {
@@ -875,100 +1333,193 @@ fn style(ctx: &Context) -> egui::Style {
     style
 }
 
-fn title(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(27.0).strong());
-    ui.add_space(17.0);
-}
-
-fn primary(label: &str, enabled: bool) -> Button<'_> {
-    Button::new(
-        RichText::new(label)
-            .strong()
-            .color(if enabled { BACK } else { DIM }),
-    )
-    .min_size(vec2(146.0, 37.0))
-    .rounding(6.0)
-    .fill(if enabled { ROSE } else { FIELD })
-    .stroke(Stroke::NONE)
-}
-
-fn about(ui: &mut Ui) {
-    title(ui, "About");
-    ui.label(RichText::new(concat!("YT Rust Downloader ", env!("CARGO_PKG_VERSION"))).strong());
-    ui.horizontal(|ui| {
-        ui.label("Developed and maintained by");
-        ui.hyperlink_to("Biraj Sarkar", "https://github.com/Biraj2004");
-    });
-    ui.add_space(12.0);
-    for (name, detail, link) in [
-        (
-            "ytm-rs",
-            "Native Rust interface and visual inspiration",
-            "https://github.com/grapedjuice/ytm-rs",
-        ),
-        (
-            "Seal",
-            "Download workflow inspiration",
-            "https://github.com/JunkFood02/Seal",
-        ),
-        (
-            "simple-ytmusic-downloader",
-            "Original downloader by Biraj",
-            "https://github.com/Biraj2004/simple-ytmusic-downloader",
-        ),
-        (
-            "yt-dlp",
-            "Media retrieval",
-            "https://github.com/yt-dlp/yt-dlp",
-        ),
-        ("FFmpeg", "Media processing", "https://ffmpeg.org/"),
-        (
-            "Gyan Doshi",
-            "Windows FFmpeg builds",
-            "https://www.gyan.dev/ffmpeg/builds/",
-        ),
-        (
-            "Deno",
-            "YouTube JavaScript runtime",
-            "https://github.com/denoland/deno",
-        ),
-        (
-            "egui",
-            "Desktop graphics and widgets",
-            "https://github.com/emilk/egui",
-        ),
-    ] {
-        ui.horizontal_wrapped(|ui| {
-            ui.hyperlink_to(name, link);
-            ui.label(RichText::new(detail).color(DIM));
-        });
-    }
+fn header(ui: &mut Ui, heading: &str, subtitle: &str) {
+    ui.label(RichText::new(heading).size(24.0).strong());
+    ui.add_space(2.0);
+    ui.label(RichText::new(subtitle).color(DIM).size(13.5));
+    ui.add_space(10.0);
 }
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &Context, _: &mut eframe::Frame) {
         self.poll(ctx);
         self.remember_window(ctx);
+        if let Some(limits) = Limits::read(self.owner)
+            && self.limits != Some(limits)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(limits.min.into()));
+            ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(limits.max.into()));
+            self.limits = Some(limits);
+        }
         self.navigation(ctx);
         egui::CentralPanel::default()
-            .frame(
-                Frame::none()
-                    .fill(BACK)
-                    .inner_margin(Margin::symmetric(26.0, 22.0)),
-            )
+            .frame(Frame::none().fill(BACK).inner_margin(Margin {
+                left: 24.0,
+                right: 20.0,
+                top: 20.0,
+                bottom: 20.0,
+            }))
             .show(ctx, |ui| {
                 egui::ScrollArea::vertical()
                     .id_source(self.page.label())
                     .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        ui.set_max_width(740.0);
-                        match self.page {
-                            Page::Music => self.form(ctx, ui, Media::Music),
-                            Page::Video => self.form(ctx, ui, Media::Video),
-                            Page::Tools => self.tools_page(ctx, ui),
-                            Page::About => about(ui),
-                        }
+                    .show(ui, |ui| match self.page {
+                        Page::Music => self.form(ctx, ui, Media::Music),
+                        Page::Video => self.form(ctx, ui, Media::Video),
+                        Page::Tools => self.tools_page(ctx, ui),
+                        Page::About => about(ui, self.icon.id()),
                     });
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    fn dummy_app(ctx: &Context) -> App {
+        ctx.set_style(style(ctx));
+        let image = egui::ColorImage::new([16, 16], egui::Color32::from_rgb(248, 169, 185));
+        let icon = ctx.load_texture("test-icon", image, egui::TextureOptions::LINEAR);
+        App {
+            owner: 0,
+            icon,
+            settings: Settings::default(),
+            tools: Tools::default(),
+            scan: None,
+            updater: None,
+            picker: None,
+            download: None,
+            page: Page::Music,
+            music_link: String::new(),
+            video_link: String::new(),
+            music_playlist: false,
+            video_playlist: false,
+            message: String::new(),
+            tools_message: String::new(),
+            tools_error: false,
+            placement_dirty: None,
+            limits: None,
+            music_stats: FolderStats::default(),
+            video_stats: FolderStats::default(),
+            stats_rx: [None, None],
+            stats_refreshed_for_finished: false,
+        }
+    }
+
+    fn render_at(app: &mut App, ctx: &Context, size: [f32; 2]) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                pos2(0.0, 0.0),
+                vec2(size[0], size[1]),
+            )),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| {
+            app.navigation(ctx);
+            egui::CentralPanel::default()
+                .frame(Frame::none().fill(BACK).inner_margin(Margin {
+                    left: 24.0,
+                    right: 20.0,
+                    top: 20.0,
+                    bottom: 20.0,
+                }))
+                .show(ctx, |ui| {
+                    egui::ScrollArea::vertical()
+                        .id_source(app.page.label())
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| match app.page {
+                            Page::Music => app.form(ctx, ui, Media::Music),
+                            Page::Video => app.form(ctx, ui, Media::Video),
+                            Page::Tools => app.tools_page(ctx, ui),
+                            Page::About => about(ui, app.icon.id()),
+                        });
+                });
+        });
+    }
+
+    #[test]
+    fn all_pages_and_status_states_render_cleanly_across_window_sizes() {
+        let ctx = Context::default();
+        let mut app = dummy_app(&ctx);
+        assert!(!ctx.style().spacing.scroll.floating);
+
+        for size in [[1008.0, 560.0], [1440.0, 860.0], [700.0, 520.0]] {
+            for page in Page::ALL {
+                app.page = page;
+                render_at(&mut app, &ctx, size);
+            }
+        }
+
+        for (media, playlist, progress) in [
+            (
+                Media::Music,
+                false,
+                Progress {
+                    phase: "Download complete",
+                    title: "One Song".into(),
+                    added: 1,
+                    skipped: 0,
+                    directory: Some(std::env::temp_dir()),
+                    finished: true,
+                    ..Progress::default()
+                },
+            ),
+            (
+                Media::Video,
+                true,
+                Progress {
+                    phase: "Already up to date",
+                    added: 0,
+                    skipped: 2,
+                    directory: Some(std::env::temp_dir()),
+                    finished: true,
+                    ..Progress::default()
+                },
+            ),
+            (
+                Media::Music,
+                true,
+                Progress {
+                    phase: "Downloading",
+                    title: "Track 51 - Long Playlist Test".into(),
+                    item_index: Some(51),
+                    item_total: Some(150),
+                    percent: Some(0.55),
+                    transferred: "3.10 MiB / 7.40 MiB".into(),
+                    speed: "2.4MiB/s".into(),
+                    added: 12,
+                    skipped: 38,
+                    saved_bytes: 72 * 1024 * 1024,
+                    ..Progress::default()
+                },
+            ),
+            (
+                Media::Video,
+                false,
+                Progress {
+                    phase: "Download failed",
+                    failed: 1,
+                    diagnostic: "ERROR: Network timeout".into(),
+                    finished: true,
+                    error: true,
+                    ..Progress::default()
+                },
+            ),
+        ] {
+            app.page = if media == Media::Music {
+                Page::Music
+            } else {
+                Page::Video
+            };
+            app.download = Some(Download {
+                media,
+                playlist,
+                progress: Arc::new(Mutex::new(progress)),
+                cancel: Arc::new(AtomicBool::new(false)),
+            });
+            render_at(&mut app, &ctx, [1008.0, 560.0]);
+        }
     }
 }
