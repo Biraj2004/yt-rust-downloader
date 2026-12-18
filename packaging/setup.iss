@@ -9,7 +9,10 @@
 AppId=Biraj2004.YTRustDownloader
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher=YT Rust Downloader contributors
+AppPublisher=Biraj Sarkar
+AppPublisherURL=https://github.com/Biraj2004/yt-rust-downloader
+AppSupportURL=https://github.com/Biraj2004/yt-rust-downloader/issues
+AppUpdatesURL=https://github.com/Biraj2004/yt-rust-downloader/releases
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes

@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="260" viewBox="0 0 760 260" role="img" aria-labelledby="title description">
+  <title id="title">YT Rust Downloader architecture and download flow</title>
+  <desc id="description">Native Rust egui app validates URLs and SHA-256 verified tools, runs one isolated Job Object worker, streams per-file and playlist progress, and atomically stages media before publishing to disk.</desc>
+  <rect width="760" height="260" rx="16" fill="#141317" stroke="#3c3641"/>
+  <g fill="#1f1d24" stroke="#3c3641">
+    <rect x="28" y="34" width="204" height="80" rx="10"/>
+    <rect x="278" y="34" width="204" height="80" rx="10"/>
+    <rect x="528" y="34" width="204" height="80" rx="10"/>
+    <rect x="528" y="150" width="204" height="76" rx="10"/>
+    <rect x="278" y="150" width="204" height="76" rx="10"/>
+    <rect x="28" y="150" width="204" height="76" rx="10"/>
+  </g>
+  <g font-family="Segoe UI, system-ui, sans-serif" text-anchor="middle" fill="#f6eff3" font-size="14.5" font-weight="600">
+    <text x="130" y="65">Native Windows UI</text>
+    <text x="380" y="65">Worker &amp; Job Object</text>
+    <text x="630" y="65">yt-dlp + Deno</text>
+    <text x="630" y="180">FFmpeg &amp; FFprobe</text>
+    <text x="380" y="180">Destination &amp; Archive</text>
+    <text x="130" y="180">Live UI Telemetry</text>
+  </g>
+  <g font-family="Segoe UI, system-ui, sans-serif" text-anchor="middle" fill="#baadb7" font-size="12">
+    <text x="130" y="88">Strict URL &amp; path check</text>
+    <text x="130" y="104">egui event-driven render</text>
+    <text x="380" y="88">Folder lock &amp; ID scan</text>
+    <text x="380" y="104">Instant tree kill on cancel</text>
+    <text x="630" y="88">Lazy playlist &amp; item N/M</text>
+    <text x="630" y="104">SHA-256 verified binary</text>
+    <text x="630" y="203">VBR 0 MP3 / H.265 mux</text>
+    <text x="630" y="217">Optional tags &amp; captions</text>
+    <text x="380" y="203">.yt-rust-work staging</text>
+    <text x="380" y="217">Skip saved IDs on refresh</text>
+    <text x="130" y="203">Per-track &amp; playlist bars</text>
+    <text x="130" y="217">Speed, bytes &amp; folder size</text>
+  </g>
+  <g fill="none" stroke="#f8a9b9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M238 74h32m-6-5 6 5-6 5"/>
+    <path d="M488 74h32m-6-5 6 5-6 5"/>
+    <path d="M630 120v22m-5-6 5 6 5-6"/>
+    <path d="M520 188h-32m6-5-6 5 6 5"/>
+    <path d="M270 188h-32m6-5-6 5 6 5"/>
+  </g>
+</svg>

@@ -2,47 +2,37 @@
 
 ## First run
 
-Open the portable Windows x64 executable. The first window opens in the usable work area of the display under the pointer. Resize or move it as needed. Later launches restore the last normal size and position, with a centered fallback if that display is unavailable.
+Open the portable Windows x64 executable. On first launch, the window opens centered on the display under your pointer (`1008 × 560` logical points, or fitted to smaller screens). You can expand the window up to the usable monitor work area without shrinking below the default size. Subsequent launches restore your last normal size and position.
 
-Select **Music** or **Video** in the sidebar. Pick **Single** or **Playlist**, paste a public YouTube or YouTube Music link, and choose the destination. **Tools** shows which binaries the app will use. **About** lists the maintainer and upstream projects.
+Select **Music** or **Video** in the sidebar. Pick **Single** or **Playlist**, paste a public YouTube or YouTube Music link, and choose where to save files. Each tab remembers its own destination folder and displays a live summary of existing media files and total size in that folder.
 
-Music and Video each remember their own save folder. Use **Browse…** in either tab to change its folder for both single downloads and playlists. After upgrading from a shared save folder, both tabs start with that folder until you choose a different one for each tab.
-
-## Download tools
-
-The app checks Windows’ current machine and user PATH when it starts, when you select **Recheck PATH**, and before starting a download. If Windows PATH contains several working copies, the app prefers the newest comparable version and uses PATH order for ties and incomparable build labels. The process PATH and common install folders provide fallback sources. FFprobe beside the selected FFmpeg takes precedence so the pair can be used together.
-
-- Use **Recheck PATH** after you install or update a system tool. Tool rows show their version, path and source. Right-click a path to copy it.
-- Use **Locate…** for a manually installed executable outside the search locations. **Use Windows PATH** clears manual and managed preferences for that tool family.
-- On a clean system, select **Set up missing tools**. The app fetches and verifies yt-dlp, FFmpeg with FFprobe, and Deno when a JavaScript runtime is needed. The managed tools live in local app data and require no administrator access.
-- **Check for update** refreshes an app-managed tool after validating the publisher’s download. **Use managed copy** explicitly switches to an independent copy when you already have a working system installation. Update a system-managed installation through its original installer or package manager.
-
-| Tool | Publisher |
-| --- | --- |
-| yt-dlp | [Windows releases](https://github.com/yt-dlp/yt-dlp/releases/latest) |
-| FFmpeg and FFprobe | [Gyan’s Windows builds](https://www.gyan.dev/ffmpeg/builds/) |
-| Deno or Node | [yt-dlp JavaScript runtime requirements](https://github.com/yt-dlp/yt-dlp/wiki/EJS) |
-
-Tools already installed on the computer continue to update at their own locations. The portable EXE opens without setup. First-time managed tool installation requires an internet connection and Windows’ curl, archive, and checksum utilities.
-
-## Music and video options
+## Download options
 
 | Mode | Choices |
 | --- | --- |
-| Music | MP3, with title or title and artist for the file name |
-| Video format | MKV by default, or MP4 |
-| Video resolution | Up to 720p, 1080p, 4K, or best available |
-| Video codec | Auto copies the selected video stream. H.265 encodes it through FFmpeg and takes more CPU time. |
-| Video subtitles | Enable **Embed subtitles** to include available human-authored captions. |
+| **Music** | Always extracts **best MP3 quality (`--audio-quality 0` / VBR 0)**; choose `Title – Artist` or `Title only` naming; **Embed metadata** (tags & cover art, **checked by default**) |
+| **Video format** | **MKV** (broader codec compatibility) or **MP4** |
+| **Video resolution** | Up to 720p, 1080p, 4K, or best available |
+| **Video codec** | **Auto** (fast stream copy) or **H.265** (FFmpeg encode, takes longer) |
+| **Video options** | **Embed metadata** (title, chapters, thumbnail, **checked by default**); **Embed subtitles** (human-authored captions, **unchecked by default**) |
 
-Music and video include available metadata and artwork. Video also includes available chapters. The resolution is an upper limit and the result depends on the source. MP4 presets select MP4-compatible formats. Choose MKV for broader source-format compatibility.
+Press **Enter** inside the link field or click the primary **Download** button to begin. A watch link containing both a video and a playlist ID downloads the video in **Single** mode and the playlist in **Playlist** mode.
 
-A watch link with both a video and a playlist ID uses the video in **Single** mode and the list in **Playlist** mode. Authentication, private lists and autogenerated mixes are outside this release. Only download media you have permission to save.
+## Progress, playlists & folder sizes
 
-## Refresh a playlist
+- **Single downloads** show real-time track percentage, transferred bytes (`MiB / MiB`), and speed, then report the exact saved count and total bytes saved (`1 file saved (5.2 MiB)`).
+- **Large playlists (e.g. 150+ songs)** display dual progress without clutter: the active item badge (`Item 51 / 150`), the current track progress bar, and a compact overall playlist progress bar underneath showing overall completion and items handled.
+- **Smart playlist refresh**: Rerunning a playlist in the same folder locates the existing playlist directory by its `[playlist_id]` suffix, rebuilds a temporary skip archive from non-empty matching files on disk, downloads only new or previously deleted items, and reports `"1 file already present"` / `"Already up to date"` without printing zero-count noise.
+- Click **Open folder** when finished to open Windows Explorer directly at the saved folder.
 
-Use the same playlist, destination and file type. The app locates a folder such as `Morning mix [PL_EaM]` using the playlist ID, then rebuilds its skip list from nonempty files such as `First Light - Ana [a1B2c3D4efG].mp3`. Keep the ID suffix when renaming folders or files. Deleted files can be downloaded again. YouTube removals do not delete local files.
+## Download tools
 
-Changing between MKV and MP4 produces an independent copy. Changes to codec, resolution or naming apply to new downloads. Choose another destination for a separate version in the same format.
+The app checks Windows machine and user PATH at startup, on **Recheck PATH**, and before downloads.
 
-**Cancel** stops the job and its child processes. Retry the same link to reuse completed files and supported partial transfers. The `.yt-rust-work` folder keeps unfinished data. The lock file coordinates app instances sharing a destination.
+- **Set up missing tools**: Downloads SHA-256 verified Windows x64 builds of `yt-dlp`, `FFmpeg` + `FFprobe`, and `Deno` over HTTPS into `%LOCALAPPDATA%\YT Rust Downloader\engines`.
+- **Locate…** / **Use Windows PATH**: Point any binary to a custom `.exe` or restore automatic PATH discovery. Right-click any detected path to copy it.
+
+## Security & privacy
+
+- **URL & process safety**: Only `http`/`https` links for `youtube.com`, `www.youtube.com`, `music.youtube.com`, `m.youtube.com`, and `youtu.be` (without embedded credentials or custom ports) are accepted. Engine processes run with `--ignore-config --no-plugin-dirs` inside a Windows Job Object that terminates the full child tree on **Cancel** or exit.
+- **Zero telemetry**: Preferences stay in `%LOCALAPPDATA%\YT Rust Downloader\settings.json`. No accounts, analytics, or background services.

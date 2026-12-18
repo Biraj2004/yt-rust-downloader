@@ -1,34 +1,45 @@
 <p align="center">
-  <img src="docs/assets/icon.svg" width="90" height="90" alt="YT Rust Downloader logo">
+  <img src="docs/assets/icon.svg" width="96" height="96" alt="YT Rust Downloader logo">
 </p>
 <h1 align="center">YT Rust Downloader</h1>
-<p align="center">A native Windows app for saving YouTube music and video.</p>
+<p align="center">A fast, lightweight native Windows app for saving YouTube music and video without Electron overhead.</p>
 <p align="center">
+  <a href="https://biraj2004.github.io/yt-rust-downloader/">Website</a> ·
   <a href="https://github.com/Biraj2004/yt-rust-downloader/releases">Releases</a> ·
   <a href="guide/USAGE.md">User guide</a> ·
   <a href="guide/BUILD.md">Build from source</a> ·
   <a href="LICENSE">MIT</a>
 </p>
 
+## Why native Rust
+
+Instead of bundling Chromium or WebView2, YT Rust Downloader renders natively with **Rust**, **egui/eframe**, and **Win32 APIs**—inspired by the native efficiency of [ytm-rs](https://github.com/grapedjuice/ytm-rs) and the focused downloader UX of [Seal](https://github.com/JunkFood02/Seal).
+
+- **Tiny footprint**: ~4.49 MB portable x64 executable (`target/release/yt-rust-downloader.exe`).
+- **Low RAM & zero idle drain**: ~29 MiB private memory (~61 MiB working set) and `0%` idle CPU—repaints only on user input or worker progress events.
+- **RTSS overlay safe**: Exports `RTSSHooksCompatibility = 0` so RivaTuner Statistics Server does not draw an FPS counter inside the app window.
+- **Clean security model**: Strict YouTube/YouTube Music URL host & ID allowlist, `--ignore-config --no-plugin-dirs` subprocess isolation, Windows Job Object termination on cancel/exit, and HTTPS + SHA-256 checksum verification for managed tool downloads.
+
+## Features
+
+| Mode | Output & Quality | Controls & Options |
+| --- | --- | --- |
+| **Music** | **Best MP3 quality (`VBR 0`)** | Single or playlist, `Title – Artist` or `Title only` naming, **Embed metadata** (tags + cover art, **on by default**) |
+| **Video** | **MKV** or **MP4** up to **4K** or **Best** | Single or playlist, `Auto` stream copy or `H.265` encode, **Embed metadata** (on by default), **Embed subtitles** (off by default) |
+| **Playlists** | Dual progress & smart refresh | Per-track progress (`MiB / MiB`, speed) + overall playlist bar (`Item N / Total`, `%`) for 150+ item lists; skips files already on disk |
+| **Folders & Tools** | Live size & SHA-256 verification | Asynchronous folder file count & size readout, clean explorer launch, auto Windows PATH / managed `yt-dlp`, `FFmpeg`, `FFprobe`, `Deno` setup |
+
+See the [User guide](guide/USAGE.md), [Architecture & verification handoff](guide/HANDOFF.md), and [Dependency licenses](guide/THIRD_PARTY.md).
+
 ## Run on Windows
 
-Open the portable Windows x64 EXE. If a tool is missing, open **Tools** and select **Set up missing tools**. If everything is already installed, the app uses Windows PATH by default.
+Open the portable Windows x64 EXE (or run the optional per-user installer). If any engine is missing, open **Tools** and click **Set up missing tools** to install SHA-256 verified builds into Local AppData. Systems with `yt-dlp`, `FFmpeg`, `FFprobe`, and `Deno` or `Node.js` on Windows PATH are detected automatically.
 
-| Mode | Output | Options |
-| --- | --- | --- |
-| Music | MP3 | Single or playlist, title or title and artist |
-| Video | MKV or MP4 | Single or playlist, 720p to 4K or best available, Auto or H.265, optional captions |
+## Credits & Open Source
 
-The app embeds available metadata and artwork, plus chapters for video. Playlist folders are keyed by the YouTube playlist ID, so rerunning a playlist adds new entries and skips files already on disk. Interrupted transfers can resume when yt-dlp supports resuming the stream.
+- **Author & Maintainer**: [Biraj Sarkar](https://github.com/Biraj2004) — creator of YT Rust Downloader and [simple-ytmusic-downloader](https://github.com/Biraj2004/simple-ytmusic-downloader) (which shaped the playlist ID archive and Windows FFmpeg workflows).
+- **Inspiration**: [ytm-rs](https://github.com/grapedjuice/ytm-rs) by `grapedjuice` (native Rust + `egui` architecture, low-memory philosophy, and visual direction) and [Seal](https://github.com/JunkFood02/Seal) by `JunkFood02` (focused audio/video downloader experience).
+- **Media Engines & Runtimes**: [yt-dlp](https://github.com/yt-dlp/yt-dlp) (media retrieval), [FFmpeg and FFprobe](https://ffmpeg.org/) (encoding, muxing, and tagging), [Gyan Doshi](https://www.gyan.dev/ffmpeg/builds/) (verified Windows FFmpeg builds), and [Deno](https://github.com/denoland/deno) (YouTube JavaScript runtime).
+- **Desktop & Packaging**: [egui and eframe](https://github.com/emilk/egui) by Emil Ernerfeldt (immediate-mode desktop UI) and [Inno Setup](https://jrsoftware.org/inno-setup/) (optional Windows installer).
 
-The UI uses Rust and egui. One worker handles one download at a time, streaming compact status updates to the UI while keeping media on disk. See [implementation and verification notes](guide/HANDOFF.md).
-
-## Credits
-
-- [Biraj Sarkar](https://github.com/Biraj2004) develops and maintains the app. His [earlier downloader](https://github.com/Biraj2004/simple-ytmusic-downloader) and FFmpeg setup script informed the playlist and Windows tool workflows.
-- [ytm-rs](https://github.com/grapedjuice/ytm-rs) by grapedjuice inspired the native Rust and egui architecture and visual treatment.
-- [Seal](https://github.com/JunkFood02/Seal) by JunkFood02 inspired the focused media workflow.
-- [yt-dlp](https://github.com/yt-dlp/yt-dlp) handles retrieval. [FFmpeg and FFprobe](https://ffmpeg.org/) inspect, encode, and remux media. [Gyan Doshi](https://www.gyan.dev/ffmpeg/builds/) provides the managed Windows FFmpeg build.
-- [Deno](https://github.com/denoland/deno) supports YouTube JavaScript extraction. [egui and eframe](https://github.com/emilk/egui) provide the desktop interface. [Inno Setup](https://jrsoftware.org/inno-setup/) builds the optional installer.
-
-See [dependency licenses](guide/THIRD_PARTY.md).
+See [Dependency licenses](guide/THIRD_PARTY.md) and [MIT License](LICENSE).

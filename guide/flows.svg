@@ -1,29 +1,42 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="232" viewBox="0 0 760 232" role="img" aria-labelledby="title description">
-  <title id="title">Download flow</title>
-  <desc id="description">The app verifies tools and starts one worker. The worker checks the destination, runs yt-dlp and FFmpeg, and saves finished files.</desc>
-  <rect width="760" height="232" rx="16" fill="#131319"/>
-  <g fill="#242131" stroke="#49405f">
-    <rect x="31" y="44" width="196" height="69" rx="10"/>
-    <rect x="282" y="44" width="196" height="69" rx="10"/>
-    <rect x="533" y="44" width="196" height="69" rx="10"/>
-    <rect x="533" y="153" width="196" height="53" rx="10"/>
-    <rect x="282" y="153" width="196" height="53" rx="10"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="260" viewBox="0 0 760 260" role="img" aria-labelledby="title description">
+  <title id="title">YT Rust Downloader architecture and download flow</title>
+  <desc id="description">Native Rust egui app validates URLs and SHA-256 verified tools, runs one isolated Job Object worker, streams per-file and playlist progress, and atomically stages media before publishing to disk.</desc>
+  <rect width="760" height="260" rx="16" fill="#141317" stroke="#3c3641"/>
+  <g fill="#1f1d24" stroke="#3c3641">
+    <rect x="28" y="34" width="204" height="80" rx="10"/>
+    <rect x="278" y="34" width="204" height="80" rx="10"/>
+    <rect x="528" y="34" width="204" height="80" rx="10"/>
+    <rect x="528" y="150" width="204" height="76" rx="10"/>
+    <rect x="278" y="150" width="204" height="76" rx="10"/>
+    <rect x="28" y="150" width="204" height="76" rx="10"/>
   </g>
-  <g font-family="Segoe UI, sans-serif" text-anchor="middle" fill="#f3f0fa" font-size="15">
-    <text x="129" y="71">Windows app</text>
-    <text x="380" y="71">Download worker</text>
-    <text x="631" y="71">yt-dlp</text>
-    <text x="631" y="185">FFmpeg and FFprobe</text>
-    <text x="380" y="176">Destination</text>
+  <g font-family="Segoe UI, system-ui, sans-serif" text-anchor="middle" fill="#f6eff3" font-size="14.5" font-weight="600">
+    <text x="130" y="65">Native Windows UI</text>
+    <text x="380" y="65">Worker &amp; Job Object</text>
+    <text x="630" y="65">yt-dlp + Deno</text>
+    <text x="630" y="180">FFmpeg &amp; FFprobe</text>
+    <text x="380" y="180">Destination &amp; Archive</text>
+    <text x="130" y="180">Live UI Telemetry</text>
   </g>
-  <g font-family="Segoe UI, sans-serif" text-anchor="middle" fill="#b0adc3" font-size="12">
-    <text x="129" y="94">Validate link and tools</text>
-    <text x="380" y="94">Scan existing files</text>
-    <text x="631" y="94">Fetch missing media</text>
-    <text x="380" y="194">Publish finished files</text>
+  <g font-family="Segoe UI, system-ui, sans-serif" text-anchor="middle" fill="#baadb7" font-size="12">
+    <text x="130" y="88">Strict URL &amp; path check</text>
+    <text x="130" y="104">egui event-driven render</text>
+    <text x="380" y="88">Folder lock &amp; ID scan</text>
+    <text x="380" y="104">Instant tree kill on cancel</text>
+    <text x="630" y="88">Lazy playlist &amp; item N/M</text>
+    <text x="630" y="104">SHA-256 verified binary</text>
+    <text x="630" y="203">VBR 0 MP3 / H.265 mux</text>
+    <text x="630" y="217">Optional tags &amp; captions</text>
+    <text x="380" y="203">.yt-rust-work staging</text>
+    <text x="380" y="217">Skip saved IDs on refresh</text>
+    <text x="130" y="203">Per-track &amp; playlist bars</text>
+    <text x="130" y="217">Speed, bytes &amp; folder size</text>
   </g>
-  <g fill="none" stroke="#bea6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M238 78h33m-6-6 6 6-6 6m224-6h33m-6-6 6 6-6 6"/>
-    <path d="M631 123v19m-6-6 6 6 6-6m-115 43h-33m6-6-6 6 6 6"/>
+  <g fill="none" stroke="#f8a9b9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M238 74h32m-6-5 6 5-6 5"/>
+    <path d="M488 74h32m-6-5 6 5-6 5"/>
+    <path d="M630 120v22m-5-6 5 6 5-6"/>
+    <path d="M520 188h-32m6-5-6 5 6 5"/>
+    <path d="M270 188h-32m6-5-6 5 6 5"/>
   </g>
 </svg>
