@@ -1,0 +1,39 @@
+* { box-sizing: border-box; }
+:root {
+  color-scheme: dark;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #f3f0fa;
+  background: #131319;
+  line-height: 1.55;
+  --muted: #b0adc3;
+  --line: #353347;
+  --accent: #d6c1ff;
+}
+body { margin: 0; }
+a { color: var(--accent); text-underline-offset: .24em; }
+a:focus-visible { outline: 2px solid var(--accent); outline-offset: 5px; }
+a:hover { text-decoration-thickness: 2px; }
+.shell { width: min(950px, calc(100% - 40px)); margin-inline: auto; }
+header, footer { display: flex; justify-content: space-between; align-items: center; gap: 20px; }
+header { min-height: 78px; border-bottom: 1px solid var(--line); }
+.brand { display: inline-flex; align-items: center; gap: 10px; color: inherit; font-weight: 650; text-decoration: none; }
+.hero { text-align: center; padding-block: clamp(3rem, 9vw, 6rem) 3rem; }
+.hero img { display: block; margin: 0 auto 14px; }
+h1 { margin: 0; font-size: clamp(2.2rem, 6vw, 4.25rem); line-height: 1.12; letter-spacing: -.05em; }
+.hero p { color: var(--muted); margin: 1rem auto 1.6rem; font-size: clamp(1rem, 3vw, 1.25rem); }
+small { display: block; margin-top: 1rem; color: var(--muted); }
+.actions { display: flex; flex-wrap: wrap; justify-content: center; gap: .75rem; }
+.actions a { border-radius: .6rem; border: 1px solid var(--line); padding: .7rem 1.1rem; text-decoration: none; font-weight: 650; transition: background-color .14s ease; }
+.actions .primary { background: #bea6ff; color: #171324; border-color: #bea6ff; }
+.actions .primary:hover { background: #d6c1ff; }
+.actions .secondary { background: #21202c; color: #f3f0fa; }
+.actions .secondary:hover { background: #302841; }
+.features { display: grid; grid-template-columns: repeat(3, 1fr); gap: .9rem; }
+.features article { border: 1px solid var(--line); border-radius: .85rem; padding: 1.25rem; background: #1b1b24; }
+h2 { font-size: 1.15rem; margin: 0 0 .5rem; }
+.features p { margin: 0; color: var(--muted); }
+.setup { padding: 2.25rem 0; }
+ol { padding-left: 1.35rem; color: var(--muted); }
+footer { border-top: 1px solid var(--line); padding-block: 1.3rem; color: var(--muted); font-size: .9rem; }
+@media (max-width: 650px) { .features { grid-template-columns: 1fr; } }
+@media (prefers-reduced-motion: reduce) { .actions a { transition: none; } }

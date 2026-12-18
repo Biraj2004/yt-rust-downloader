@@ -1,0 +1,66 @@
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn resource_compiler() -> PathBuf {
+    if let Some(sdk) = env::var_os("WindowsSdkVerBinPath") {
+        let compiler = PathBuf::from(sdk).join("x64/rc.exe");
+        if compiler.is_file() {
+            return compiler;
+        }
+    }
+    if let Some(base) = env::var_os("ProgramFiles(x86)") {
+        let sdk = PathBuf::from(base).join("Windows Kits/10/bin");
+        let compiler = fs::read_dir(sdk)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path().join("x64/rc.exe"))
+            .filter(|candidate| candidate.is_file())
+            .max();
+        if let Some(compiler) = compiler {
+            return compiler;
+        }
+    }
+    PathBuf::from("rc.exe")
+}
+
+fn main() {
+    println!("cargo:rerun-if-changed=docs/assets/icon.ico");
+    println!("cargo:rerun-if-changed=packaging/app.rc");
+    let target = env::var("TARGET").unwrap();
+    assert!(
+        target.starts_with("x86_64-pc-windows-"),
+        "The app targets Windows x64."
+    );
+    let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let source = Path::new("packaging/app.rc");
+    let (mut compiler, output) = if target.ends_with("msvc") {
+        let output = dir.join("app.res");
+        let mut compiler = Command::new(resource_compiler());
+        compiler.arg("/nologo").arg("/fo").arg(&output).arg(source);
+        (compiler, output)
+    } else {
+        let output = dir.join("app-resource.o");
+        let mut compiler = Command::new("windres.exe");
+        compiler
+            .args(["--target=pe-x86-64", "--output-format=coff", "-i"])
+            .arg(source)
+            .arg("-o")
+            .arg(&output);
+        (compiler, output)
+    };
+    let status = compiler
+        .status()
+        .expect("Install a Windows SDK or a 64-bit MinGW resource compiler.");
+    assert!(
+        status.success(),
+        "Could not compile the Windows icon resource."
+    );
+    println!(
+        "cargo:rustc-link-arg-bin=yt-rust-downloader={}",
+        output.display()
+    );
+}

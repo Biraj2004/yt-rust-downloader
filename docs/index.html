@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Save YouTube and YouTube Music links as MP3 or MKV with a native Windows app.">
+  <meta name="theme-color" content="#131319">
+  <title>YT Rust Downloader</title>
+  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="shell">
+    <a class="brand" href="./"><img src="assets/icon.svg" width="38" height="38" alt="">YT Rust Downloader</a>
+    <a href="https://github.com/Biraj2004/yt-rust-downloader">GitHub</a>
+  </header>
+  <main class="shell">
+    <section class="hero" aria-labelledby="title">
+      <img src="assets/icon.svg" width="100" height="100" alt="">
+      <h1 id="title">YT Rust Downloader</h1>
+      <p>Save YouTube music and video to a folder you choose.</p>
+      <div class="actions">
+        <a class="primary" href="https://github.com/Biraj2004/yt-rust-downloader/releases">Windows downloads</a>
+        <a class="secondary" href="https://github.com/Biraj2004/yt-rust-downloader/blob/main/guide/USAGE.md">User guide</a>
+      </div>
+      <small>Windows 10 and 11 · x64</small>
+    </section>
+
+    <section class="features" aria-label="Download options">
+      <article>
+        <h2>Music</h2>
+        <p>Save a song or playlist as MP3 with available tags and artwork. Choose title or title and artist for file names.</p>
+      </article>
+      <article>
+        <h2>Video</h2>
+        <p>Save a video or playlist as MKV. Set a 720p or 1080p limit, or use the best resolution available.</p>
+      </article>
+      <article>
+        <h2>Playlist updates</h2>
+        <p>Download the same playlist to the same location. The app finds the original folder and skips files already on disk.</p>
+      </article>
+    </section>
+
+    <section class="setup" aria-labelledby="setup">
+      <h2 id="setup">First run</h2>
+      <ol>
+        <li>Install the app and open it from the Start menu.</li>
+        <li>Check yt-dlp, FFmpeg and FFprobe in the tools panel.</li>
+        <li>Paste a link, choose a folder and download.</li>
+      </ol>
+      <a href="https://github.com/Biraj2004/yt-rust-downloader/blob/main/guide/USAGE.md#download-tools">Set up download tools</a>
+    </section>
+  </main>
+  <footer class="shell">
+    Built with Rust, egui, yt-dlp and FFmpeg.
+    <a href="https://github.com/Biraj2004/yt-rust-downloader#credits">Credits</a>
+  </footer>
+</body>
+</html>

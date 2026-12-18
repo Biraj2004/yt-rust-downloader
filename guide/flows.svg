@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="232" viewBox="0 0 760 232" role="img" aria-labelledby="title description">
+  <title id="title">Download flow</title>
+  <desc id="description">The app verifies tools and starts one worker. The worker checks the destination, runs yt-dlp and FFmpeg, and saves finished files.</desc>
+  <rect width="760" height="232" rx="16" fill="#131319"/>
+  <g fill="#242131" stroke="#49405f">
+    <rect x="31" y="44" width="196" height="69" rx="10"/>
+    <rect x="282" y="44" width="196" height="69" rx="10"/>
+    <rect x="533" y="44" width="196" height="69" rx="10"/>
+    <rect x="533" y="153" width="196" height="53" rx="10"/>
+    <rect x="282" y="153" width="196" height="53" rx="10"/>
+  </g>
+  <g font-family="Segoe UI, sans-serif" text-anchor="middle" fill="#f3f0fa" font-size="15">
+    <text x="129" y="71">Windows app</text>
+    <text x="380" y="71">Download worker</text>
+    <text x="631" y="71">yt-dlp</text>
+    <text x="631" y="185">FFmpeg and FFprobe</text>
+    <text x="380" y="176">Destination</text>
+  </g>
+  <g font-family="Segoe UI, sans-serif" text-anchor="middle" fill="#b0adc3" font-size="12">
+    <text x="129" y="94">Validate link and tools</text>
+    <text x="380" y="94">Scan existing files</text>
+    <text x="631" y="94">Fetch missing media</text>
+    <text x="380" y="194">Publish finished files</text>
+  </g>
+  <g fill="none" stroke="#bea6ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M238 78h33m-6-6 6 6-6 6m224-6h33m-6-6 6 6-6 6"/>
+    <path d="M631 123v19m-6-6 6 6 6-6m-115 43h-33m6-6-6 6 6 6"/>
+  </g>
+</svg>

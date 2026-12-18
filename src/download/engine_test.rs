@@ -1,0 +1,166 @@
+//! Opt-in native integration test using generated media and installed tools.
+
+use super::*;
+use crate::{
+    process::hidden,
+    request::{Quality, Source},
+    tools::{Kind, Overrides},
+};
+use serde_json::{Value, json};
+
+fn media_file(ffmpeg: &Path, path: &Path) {
+    let output = hidden(ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=purple:s=160x120:r=10:d=1",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=1",
+            "-c:v",
+            "mpeg4",
+            "-threads",
+            "1",
+            "-c:a",
+            "aac",
+            "-shortest",
+        ])
+        .arg(path)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn entry(id: &str, file: &str) -> Value {
+    json!({
+        "_type": "video",
+        "id": id,
+        "title": format!("Fixture {id}"),
+        "artist": "Test Artist",
+        "extractor": "youtube",
+        "extractor_key": "Youtube",
+        "webpage_url": format!("https://www.youtube.com/watch?v={id}"),
+        "formats": [{
+            "url": file,
+            "format_id": "18",
+            "protocol": "file",
+            "ext": "mp4",
+            "height": 120,
+            "width": 160,
+            "vcodec": "mp4v",
+            "acodec": "aac"
+        }]
+    })
+}
+
+fn check_file(probe: &Path, file: &Path, expected: &str) {
+    let output = hidden(probe)
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_name:format_tags=title,artist",
+            "-of",
+            "json",
+        ])
+        .arg(file)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", file.display());
+    let output = String::from_utf8_lossy(&output.stdout);
+    assert!(output.contains(expected), "{output}");
+}
+
+#[test]
+#[ignore = "requires native yt-dlp, FFmpeg and FFprobe on PATH"]
+fn engines_encode_and_refresh_playlist() {
+    let tools = Tools::detect(&Overrides::default());
+    for (index, kind) in Kind::ALL.into_iter().enumerate() {
+        let tool = tools
+            .get(kind)
+            .unwrap_or_else(|| panic!("{}: {}", kind.name(), tools.issues[index]));
+        println!("{}: {} ({})", kind.name(), tool.version, tool.source);
+    }
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let source = root.join("test-source.mp4");
+    media_file(&tools.get(Kind::Ffmpeg).unwrap().path, &source);
+    let file_url = url::Url::from_file_path(source).unwrap().to_string();
+    let playlist = root.join("playlist.json");
+    let run_fixture = |media, dest: &Path, entries: Vec<Value>, shape| {
+        let contents = if shape {
+            json!({"_type": "playlist", "id": "PLFixture", "title": "Fixture Playlist", "extractor": "youtube:tab", "extractor_key": "YoutubeTab", "entries": entries})
+        } else {
+            entries.into_iter().next().unwrap()
+        };
+        fs::write(&playlist, serde_json::to_vec(&contents).unwrap()).unwrap();
+        let archive = storage::archive(dest, media).unwrap();
+        let request = Request {
+            source: Source {
+                url: String::new(),
+                id: "PLFixture".into(),
+                playlist: shape,
+            },
+            destination: dest.to_owned(),
+            media,
+            naming: Naming::TitleArtist,
+            quality: Quality::FullHd,
+        };
+        let mut cmd = download_command(&request, &tools, dest, archive.path());
+        cmd.args([
+            "--enable-file-urls",
+            "--no-clean-info-json",
+            "--load-info-json",
+        ])
+        .arg(&playlist);
+        let progress = Mutex::new(Progress::default());
+        let ctx = Context::default();
+        let lines = Mutex::new(Vec::new());
+        let result = run(&mut cmd, &AtomicBool::new(false), |line, _| {
+            update(line, &progress, &ctx);
+            lines.lock().unwrap().push(line.to_owned());
+        });
+        assert!(
+            result.is_ok(),
+            "{result:?}\n{}",
+            lines.into_inner().unwrap().join("\n")
+        );
+        progress.into_inner().unwrap()
+    };
+
+    let dest = storage::create_playlist_folder(root, "Fixture Playlist", "PLFixture").unwrap();
+    let one = entry("Fixture0001", &file_url);
+    let two = entry("Fixture0002", &file_url);
+    for media in [Media::Music, Media::Video] {
+        let first = run_fixture(media, root, vec![one.clone()], false);
+        assert_eq!(first.added, 1);
+        let initial = run_fixture(media, &dest, vec![one.clone()], true);
+        assert_eq!(initial.added, 1);
+        let refresh = run_fixture(media, &dest, vec![one.clone(), two.clone()], true);
+        assert_eq!((refresh.added, refresh.skipped), (1, 1));
+        let unchanged = run_fixture(media, &dest, vec![one.clone(), two.clone()], true);
+        assert_eq!((unchanged.added, unchanged.skipped), (0, 2));
+        let file = match media {
+            Media::Music => dest.join("Fixture Fixture0001 - Test Artist [Fixture0001].mp3"),
+            Media::Video => dest.join("Fixture Fixture0001 [Fixture0001].mkv"),
+        };
+        check_file(
+            &tools.get(Kind::Ffprobe).unwrap().path,
+            &file,
+            if media == Media::Music {
+                "mp3"
+            } else {
+                "mpeg4"
+            },
+        );
+    }
+}

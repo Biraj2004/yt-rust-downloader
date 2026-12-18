@@ -1,0 +1,7 @@
+/target/
+/dist/
+/.local/
+*.part
+*.ytdl
+Thumbs.db
+.DS_Store
