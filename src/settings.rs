@@ -7,8 +7,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    request::{Naming, Quality},
+    request::Naming,
     tools::Overrides,
+    video::{Quality, Video},
 };
 
 #[derive(Deserialize, Serialize)]
@@ -17,6 +18,8 @@ pub struct Settings {
     pub destination: PathBuf,
     pub naming: Naming,
     pub quality: Quality,
+    pub video: Option<Video>,
+    pub window: Option<crate::placement::Placement>,
     pub tools: Overrides,
 }
 
@@ -29,6 +32,8 @@ impl Default for Settings {
             destination,
             naming: Naming::default(),
             quality: Quality::default(),
+            video: None,
+            window: None,
             tools: Overrides::default(),
         }
     }

@@ -17,7 +17,7 @@ use crate::{
     process::Job,
     request::{Media, Naming, Request},
     storage,
-    tools::Tools,
+    tools::{Overrides, Tools},
 };
 
 #[derive(Clone, Default)]
@@ -41,9 +41,9 @@ pub struct Download {
 }
 
 impl Download {
-    pub fn start(request: Request, tools: Tools, ctx: Context) -> Self {
+    pub fn start(request: Request, overrides: Overrides, ctx: Context) -> Self {
         let progress = Arc::new(Mutex::new(Progress {
-            phase: "Preparing",
+            phase: "Checking download tools",
             ..Progress::default()
         }));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -52,7 +52,14 @@ impl Download {
             cancel: Arc::clone(&cancel),
         };
         thread::spawn(move || {
-            let result = execute(&request, &tools, &cancel, &progress, &ctx);
+            let tools = Tools::detect(&overrides);
+            let result = if tools.ready() {
+                execute(&request, &tools, &cancel, &progress, &ctx)
+            } else {
+                Err(io::Error::other(
+                    "A download tool is missing or failed its version check. Open Tools to fix it.",
+                ))
+            };
             let mut state = progress.lock().unwrap();
             state.finished = true;
             state.percent = None;
@@ -122,6 +129,7 @@ fn download_command(request: &Request, tools: &Tools, dest: &Path, archive: &Pat
         "--concurrent-fragments",
         "1",
         "--embed-metadata",
+        "--no-embed-info-json",
         "--print",
         "before_dl:YR_TITLE %(title)j",
         "--print",
@@ -154,17 +162,7 @@ fn download_command(request: &Request, tools: &Tools, dest: &Path, archive: &Pat
                 "--embed-thumbnail",
             ]);
         }
-        Media::Video => {
-            cmd.args([
-                "--format",
-                request.quality.selector(),
-                "--merge-output-format",
-                "mkv",
-                "--remux-video",
-                "mkv",
-                "--embed-chapters",
-            ]);
-        }
+        Media::Video => request.video.configure(&mut cmd),
     }
     cmd
 }
@@ -215,7 +213,7 @@ fn execute(
     let _folder_lock = (directory != root)
         .then(|| storage::lock_directory(&directory))
         .transpose()?;
-    let archive = storage::archive(&directory, request.media)?;
+    let archive = storage::archive(&directory, request.extension())?;
     {
         let mut state = state.lock().unwrap();
         state.directory = Some(directory.clone());

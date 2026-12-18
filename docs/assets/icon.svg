@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <title>YT Rust Downloader icon</title>
-  <rect x="12" y="12" width="232" height="232" rx="57" fill="#302448"/>
-  <path d="M128 60v95m-33-34 33 34 33-34" fill="none" stroke="#d6c1ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/>
-  <path d="M70 160v18a16 16 0 0 0 16 16h84a16 16 0 0 0 16-16v-18" fill="none" stroke="#a98bf2" stroke-linecap="round" stroke-width="14"/>
+  <rect x="12" y="12" width="232" height="232" rx="57" fill="#432b34"/>
+  <path d="M128 60v95m-33-34 33 34 33-34" fill="none" stroke="#ffcfdb" stroke-linecap="round" stroke-linejoin="round" stroke-width="16"/>
+  <path d="M70 160v18a16 16 0 0 0 16 16h84a16 16 0 0 0 16-16v-18" fill="none" stroke="#ee8da6" stroke-linecap="round" stroke-width="14"/>
 </svg>

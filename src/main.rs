@@ -2,12 +2,15 @@
 
 mod dialog;
 mod download;
+mod managed;
+mod placement;
 mod process;
 mod request;
 mod settings;
 mod storage;
 mod tools;
 mod ui;
+mod video;
 
 use eframe::egui;
 
@@ -28,8 +31,8 @@ fn main() -> eframe::Result {
     );
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([720.0, 595.0])
-            .with_min_inner_size([500.0, 480.0])
+            .with_inner_size([960.0, 560.0])
+            .with_min_inner_size([680.0, 460.0])
             .with_icon(egui::IconData {
                 rgba: bitmap.into_raw(),
                 width,

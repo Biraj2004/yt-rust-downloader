@@ -25,12 +25,12 @@ jobs:
         run: cargo test --locked
       - name: Build release
         run: cargo build --release --locked
-      - name: Build installer
+      - name: Package portable executable
         if: github.event_name == 'workflow_dispatch'
-        run: pwsh -File packaging/package.ps1 -SkipBuild
+        run: pwsh -File packaging/package.ps1 -Portable -SkipBuild
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'workflow_dispatch'
         with:
-          name: windows-x64-installer
-          path: dist/*
+          name: windows-x64-portable
+          path: executables/*
           if-no-files-found: error

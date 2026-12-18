@@ -1,6 +1,6 @@
 # Build and package on Windows
 
-Install Rust stable (1.89 or newer) with the x64 MSVC toolchain. Install Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. The x64 GNU Rust target is also supported with matching x64 MinGW binutils and resource compiler on PATH.
+Install Rust stable (1.89 or newer) with the x64 MSVC toolchain. Install Visual Studio Build Tools with **Desktop development with C++** and the Windows SDK. The x64 GNU target is also supported with matching x64 MinGW binutils and the resource compiler on PATH.
 
 ```powershell
 cargo fmt --check
@@ -9,19 +9,21 @@ cargo test --locked
 cargo run --locked
 ```
 
-Install [Inno Setup](https://jrsoftware.org/inno-setup/downloads), then create the release installer.
+## Portable release
 
 ```powershell
-pwsh -File packaging/package.ps1
+pwsh -File packaging/package.ps1 -Portable
 ```
 
-Pass `-Compiler C:\path\to\ISCC.exe` if automatic discovery fails. Setup and its SHA-256 checksum are written to `dist/`. The installer runs per user, creates a Start menu entry and offers a desktop shortcut. It ships the app and its license. Engine binaries are installed separately. The local setup is unsigned.
+This writes a versioned Windows x64 EXE, SHA-256 checksum, and dependency license notice under the root `executables/` folder. The executable starts directly from any writable or read-only location. Downloaded tools and preferences use Windows Local AppData. The portable EXE is unsigned. Use the current `1.0.0` version and increment the patch component for subsequent updates. Update `Cargo.toml` and regenerate `Cargo.lock` before building.
+
+The optional per-user Inno Setup package is built by running the script without `-Portable`. Set `-Compiler C:\path\to\ISCC.exe` if the compiler is outside standard install folders. Setup files go to `dist/`.
 
 ## Release checklist
 
-1. Update the application version in `Cargo.toml` and regenerate the lockfile. Run the checks above.
-2. Run the Windows smoke test in [HANDOFF.md](HANDOFF.md). Verify install, uninstall and reinstall with the release build.
-3. Verify the published installer hash and attach the installer and its checksum to the matching GitHub Release. The Windows workflow builds an artifact when run from GitHub Actions.
-4. In repository settings enable GitHub Pages with GitHub Actions as the source, then run **Publish website**. The workflow uploads only `docs/`.
+1. Run the automated checks and the native smoke tests in [HANDOFF.md](HANDOFF.md).
+2. Verify the portable EXE on a clean Windows x64 test profile and a system with engines on PATH.
+3. Attach the portable executable, SHA-256 and dependency notice to the matching GitHub Release. The manually run Windows workflow produces a portable artifact.
+4. Enable GitHub Pages with GitHub Actions as the source and run **Publish website**. Its deploy artifact comes from `docs/`.
 
-The SVG is the icon source. If the mark changes, update the matching vector geometry in `packaging/generate-icon.ps1` and regenerate the PNG and multiresolution ICO. The PE resource uses the ICO and the running window uses the PNG.
+The SVG is the icon source. Update the matching vector geometry in `packaging/generate-icon.ps1` when the mark changes. Run it to generate the PNG and multiresolution ICO. The Windows shell uses the ICO and the running interface uses the PNG.

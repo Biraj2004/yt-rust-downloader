@@ -8,7 +8,7 @@ foreach ($size in $sizes) {
     $canvas = [Drawing.Graphics]::FromImage($bitmap)
     $canvas.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $canvas.ScaleTransform($size / 256.0, $size / 256.0)
-    $background = [Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml('#302448'))
+    $background = [Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml('#432b34'))
     $tile = [Drawing.Drawing2D.GraphicsPath]::new()
     $tile.AddArc(12, 12, 114, 114, 180, 90)
     $tile.AddArc(130, 12, 114, 114, 270, 90)
@@ -16,8 +16,8 @@ foreach ($size in $sizes) {
     $tile.AddArc(12, 130, 114, 114, 90, 90)
     $tile.CloseFigure()
     $canvas.FillPath($background, $tile)
-    $arrow = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#d6c1ff'), 16)
-    $tray = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#a98bf2'), 14)
+    $arrow = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#ffcfdb'), 16)
+    $tray = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#ee8da6'), 14)
     foreach ($pen in @($arrow, $tray)) {
         $pen.StartCap = [Drawing.Drawing2D.LineCap]::Round
         $pen.EndCap = [Drawing.Drawing2D.LineCap]::Round

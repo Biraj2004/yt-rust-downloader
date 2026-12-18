@@ -17,32 +17,6 @@ pub enum Naming {
     Title,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
-pub enum Quality {
-    Hd,
-    #[default]
-    FullHd,
-    Best,
-}
-
-impl Quality {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Hd => "Up to 720p",
-            Self::FullHd => "Up to 1080p",
-            Self::Best => "Best available",
-        }
-    }
-
-    pub fn selector(self) -> &'static str {
-        match self {
-            Self::Hd => "bv*[height<=720]+ba/b[height<=720]",
-            Self::FullHd => "bv*[height<=1080]+ba/b[height<=1080]",
-            Self::Best => "bv*+ba/b",
-        }
-    }
-}
-
 #[derive(Debug)]
 pub struct Source {
     pub url: String,
@@ -122,14 +96,14 @@ pub struct Request {
     pub destination: PathBuf,
     pub media: Media,
     pub naming: Naming,
-    pub quality: Quality,
+    pub video: crate::video::Video,
 }
 
-impl Media {
-    pub fn extension(self) -> &'static str {
-        match self {
-            Self::Music => "mp3",
-            Self::Video => "mkv",
+impl Request {
+    pub fn extension(&self) -> &'static str {
+        match self.media {
+            Media::Music => "mp3",
+            Media::Video => self.video.container.extension(),
         }
     }
 }

@@ -6,7 +6,7 @@ use std::{
 
 use tempfile::NamedTempFile;
 
-use crate::request::{Media, valid_id};
+use crate::request::valid_id;
 
 pub fn lock_directory(directory: &Path) -> io::Result<fs::File> {
     let lock = fs::OpenOptions::new()
@@ -60,21 +60,21 @@ pub fn create_playlist_folder(root: &Path, title: &str, id: &str) -> io::Result<
     Ok(folder)
 }
 
-fn media_id(file_name: &str, media: Media) -> Option<&str> {
+fn media_id<'a>(file_name: &'a str, format: &str) -> Option<&'a str> {
     let (stem, extension) = file_name.rsplit_once('.')?;
-    if !extension.eq_ignore_ascii_case(media.extension()) {
+    if !extension.eq_ignore_ascii_case(format) {
         return None;
     }
     let (_, suffix) = stem.rsplit_once(" [")?;
     suffix.strip_suffix(']').filter(|id| valid_id(id, 11, 11))
 }
 
-pub fn archive(destination: &Path, media: Media) -> io::Result<NamedTempFile> {
+pub fn archive(destination: &Path, format: &str) -> io::Result<NamedTempFile> {
     let mut archive = NamedTempFile::new()?;
     for entry in fs::read_dir(destination)? {
         let entry = entry?;
         if entry.file_type()?.is_file()
-            && let Some(id) = media_id(&entry.file_name().to_string_lossy(), media)
+            && let Some(id) = media_id(&entry.file_name().to_string_lossy(), format)
             && entry.metadata()?.len() > 0
         {
             writeln!(archive, "youtube {id}")?;
@@ -126,7 +126,7 @@ mod tests {
         fs::write(root.path().join("Movie [Song0000101].mkv"), "video").unwrap();
         fs::write(root.path().join("Empty [Song0000102].mp3"), "").unwrap();
         fs::remove_file(root.path().join("Song [Song0000000].mp3")).unwrap();
-        let archive = archive(root.path(), Media::Music).unwrap();
+        let archive = archive(root.path(), "mp3").unwrap();
         let recorded = fs::read_to_string(archive.path()).unwrap();
         assert_eq!(recorded.lines().count(), 99);
         assert!(!recorded.contains("Song0000000"));

@@ -2,12 +2,13 @@ param(
     [string]$Compiler,
     [string]$Binary,
     [string]$Target = $env:CARGO_BUILD_TARGET,
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    [switch]$Portable
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 if (!$Binary) { $Binary = Join-Path $repo 'target/release/yt-rust-downloader.exe' }
-if (!$Compiler) {
+if (!$Portable -and !$Compiler) {
     $candidates = @(
         (Join-Path $repo '.local/Inno/ISCC.exe'),
         (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'),
@@ -15,9 +16,9 @@ if (!$Compiler) {
         (Join-Path $env:LOCALAPPDATA 'Programs/Inno Setup 6/ISCC.exe')
     )
     $Compiler = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
-    if (!$Compiler) { $Compiler = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source }
+    if (!$Portable -and !$Compiler) { $Compiler = (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source }
 }
-if (!$Compiler) { throw 'Install Inno Setup 6.7+ or 7 and pass its ISCC.exe path with -Compiler.' }
+if (!$Portable -and !$Compiler) { throw 'Install Inno Setup 6.7+ or 7 and pass its ISCC.exe path with -Compiler.' }
 
 Push-Location $repo
 try {
@@ -73,11 +74,20 @@ try {
     } finally {
         $writer.Dispose()
     }
-    & $Compiler "/DAppVersion=$version" "/DAppBinary=$Binary" "/DNotice=$notice" (Join-Path $PSScriptRoot 'setup.iss')
-    if ($LASTEXITCODE) { throw 'Installer build failed.' }
-    $setup = Join-Path $repo "dist/yt-rust-downloader-$version-windows-x64-setup.exe"
-    $hash = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-    "$hash  $(Split-Path $setup -Leaf)" | Set-Content -LiteralPath "$setup.sha256" -Encoding ascii
+    if ($Portable) {
+        $destination = Join-Path $repo 'executables'
+        New-Item -ItemType Directory -Path $destination -Force | Out-Null
+        $output = Join-Path $destination "yt-rust-downloader-$version-windows-x64.exe"
+        Copy-Item -LiteralPath $Binary -Destination $output -Force
+        Copy-Item -LiteralPath $notice -Destination (Join-Path $destination "yt-rust-downloader-$version-third-party-licenses.txt") -Force
+    } else {
+        & $Compiler "/DAppVersion=$version" "/DAppBinary=$Binary" "/DNotice=$notice" (Join-Path $PSScriptRoot 'setup.iss')
+        if ($LASTEXITCODE) { throw 'Installer build failed.' }
+        $output = Join-Path $repo "dist/yt-rust-downloader-$version-windows-x64-setup.exe"
+    }
+    $hash = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash  $(Split-Path $output -Leaf)" | Set-Content -LiteralPath "$output.sha256" -Encoding ascii
+    Write-Output $output
 } finally {
     Pop-Location
 }
