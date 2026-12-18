@@ -70,13 +70,31 @@ pub enum Codec {
     Hevc,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(default)]
 pub struct Video {
     pub quality: Quality,
     pub container: Container,
     pub codec: Codec,
+    #[serde(default = "default_true")]
+    pub metadata: bool,
     pub subtitles: bool,
+}
+
+impl Default for Video {
+    fn default() -> Self {
+        Self {
+            quality: Quality::default(),
+            container: Container::default(),
+            codec: Codec::default(),
+            metadata: true,
+            subtitles: false,
+        }
+    }
 }
 
 impl Video {
@@ -100,12 +118,13 @@ impl Video {
         } else {
             output
         };
-        command.arg("--format").arg(self.selector()).args([
-            "--merge-output-format",
-            remux,
-            "--embed-chapters",
-            "--embed-thumbnail",
-        ]);
+        command
+            .arg("--format")
+            .arg(self.selector())
+            .args(["--merge-output-format", remux]);
+        if self.metadata {
+            command.args(["--embed-chapters", "--embed-thumbnail"]);
+        }
 
         if self.container == Container::Mp4 && self.codec == Codec::Auto {
             command.args(["--format-sort", "res,vcodec:h264"]);
@@ -149,6 +168,7 @@ mod tests {
                     quality: Quality::UltraHd,
                     container,
                     codec,
+                    metadata: true,
                     subtitles: true,
                 };
                 assert!(
@@ -182,7 +202,23 @@ mod tests {
                     );
                 }
                 assert!(args.contains(&"--embed-subs".into()));
+                assert!(args.contains(&"--embed-thumbnail".into()));
+                assert!(args.contains(&"--embed-chapters".into()));
+
+                let no_meta = Video {
+                    metadata: false,
+                    subtitles: false,
+                    ..video
+                };
+                let mut cmd2 = Command::new("yt-dlp");
+                no_meta.configure(&mut cmd2);
+                let args2: Vec<_> = cmd2.get_args().map(|a| a.to_string_lossy()).collect();
+                assert!(!args2.contains(&"--embed-thumbnail".into()));
+                assert!(!args2.contains(&"--embed-chapters".into()));
+                assert!(!args2.contains(&"--embed-subs".into()));
             }
         }
+        assert!(Video::default().metadata);
+        assert!(!Video::default().subtitles);
     }
 }

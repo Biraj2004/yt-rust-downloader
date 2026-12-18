@@ -12,6 +12,10 @@ use crate::{
     video::{Quality, Video},
 };
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {
@@ -20,6 +24,8 @@ pub struct Settings {
     music_destination: Option<PathBuf>,
     video_destination: Option<PathBuf>,
     pub naming: Naming,
+    #[serde(default = "default_true")]
+    pub music_metadata: bool,
     pub quality: Quality,
     pub video: Option<Video>,
     pub window: Option<crate::placement::Placement>,
@@ -36,6 +42,7 @@ impl Default for Settings {
             music_destination: None,
             video_destination: None,
             naming: Naming::default(),
+            music_metadata: true,
             quality: Quality::default(),
             video: None,
             window: None,
@@ -123,5 +130,8 @@ mod tests {
         let settings = Settings::read(&settings_file).unwrap();
         assert_eq!(settings.destination(Media::Music), music);
         assert_eq!(settings.destination(Media::Video), video);
+        assert!(settings.music_metadata);
+        assert!(Video::default().metadata);
+        assert!(!Video::default().subtitles);
     }
 }

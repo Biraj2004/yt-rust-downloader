@@ -84,6 +84,58 @@ pub fn archive(destination: &Path, format: &str) -> io::Result<NamedTempFile> {
     Ok(archive)
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FolderStats {
+    pub files: usize,
+    pub bytes: u64,
+}
+
+/// Fast non-recursive count and size of saved media files in `destination`.
+pub fn folder_stats(destination: &Path) -> FolderStats {
+    let Ok(entries) = fs::read_dir(destination) else {
+        return FolderStats::default();
+    };
+    let mut stats = FolderStats::default();
+    for entry in entries.flatten() {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if !kind.is_file() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(ext) = Path::new(&name).extension().and_then(|e| e.to_str()) else {
+            continue;
+        };
+        if (ext.eq_ignore_ascii_case("mp3")
+            || ext.eq_ignore_ascii_case("mkv")
+            || ext.eq_ignore_ascii_case("mp4"))
+            && let Ok(meta) = entry.metadata()
+            && meta.len() > 0
+        {
+            stats.files += 1;
+            stats.bytes = stats.bytes.saturating_add(meta.len());
+        }
+    }
+    stats
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = 1024.0 * 1024.0;
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    let b = bytes as f64;
+    if b >= GIB {
+        format!("{:.2} GiB", b / GIB)
+    } else if b >= MIB {
+        format!("{:.1} MiB", b / MIB)
+    } else if b >= KIB {
+        format!("{:.0} KiB", b / KIB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,5 +190,20 @@ mod tests {
             })
             .count();
         assert_eq!(pending, 51);
+    }
+
+    #[test]
+    fn folder_stats_and_byte_formatting_report_exact_non_empty_media_totals() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("track [12345678901].mp3"), vec![1u8; 1500]).unwrap();
+        fs::write(root.path().join("clip [12345678902].mp4"), vec![2u8; 2500]).unwrap();
+        fs::write(root.path().join("empty [12345678903].mkv"), []).unwrap();
+        fs::write(root.path().join("notes.txt"), "ignored").unwrap();
+        let stats = folder_stats(root.path());
+        assert_eq!(stats.files, 2);
+        assert_eq!(stats.bytes, 4000);
+        assert_eq!(format_bytes(512), "512 B");
+        assert_eq!(format_bytes(2048), "2 KiB");
+        assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MiB");
     }
 }

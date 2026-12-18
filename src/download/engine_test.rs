@@ -121,6 +121,7 @@ fn engines_encode_and_refresh_playlist() {
             destination: dest.to_owned(),
             media,
             naming: Naming::TitleArtist,
+            metadata: true,
             video,
         };
         let archive = storage::archive(dest, request.extension()).unwrap();

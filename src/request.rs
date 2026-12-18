@@ -96,6 +96,7 @@ pub struct Request {
     pub destination: PathBuf,
     pub media: Media,
     pub naming: Naming,
+    pub metadata: bool,
     pub video: crate::video::Video,
 }
 

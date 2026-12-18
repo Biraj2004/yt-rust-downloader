@@ -24,18 +24,46 @@ use crate::{
 pub struct Progress {
     pub phase: &'static str,
     pub title: String,
+    pub item_index: Option<usize>,
+    pub item_total: Option<usize>,
     pub percent: Option<f32>,
+    pub transferred: String,
     pub speed: String,
     pub added: usize,
     pub skipped: usize,
     pub failed: usize,
+    pub saved_bytes: u64,
     pub diagnostic: String,
     pub directory: Option<PathBuf>,
     pub finished: bool,
     pub error: bool,
 }
 
+impl Progress {
+    pub fn playlist_fraction(&self) -> Option<f32> {
+        let total = self.item_total.filter(|&n| n > 0)?;
+        let handled = (self.added + self.skipped + self.failed).min(total);
+        if self.finished {
+            return Some((handled as f32 / total as f32).clamp(0.0, 1.0));
+        }
+        let completed = self
+            .item_index
+            .map(|idx| idx.saturating_sub(1))
+            .unwrap_or(handled)
+            .max(handled)
+            .min(total);
+        let active = if completed >= total {
+            0.0
+        } else {
+            self.percent.unwrap_or(0.0)
+        };
+        Some(((completed as f32 + active) / total as f32).clamp(0.0, 1.0))
+    }
+}
+
 pub struct Download {
+    pub media: Media,
+    pub playlist: bool,
     pub progress: Arc<Mutex<Progress>>,
     pub cancel: Arc<AtomicBool>,
 }
@@ -48,6 +76,8 @@ impl Download {
         }));
         let cancel = Arc::new(AtomicBool::new(false));
         let state = Self {
+            media: request.media,
+            playlist: request.source.playlist,
             progress: Arc::clone(&progress),
             cancel: Arc::clone(&cancel),
         };
@@ -61,28 +91,7 @@ impl Download {
                 ))
             };
             let mut state = progress.lock().unwrap();
-            state.finished = true;
-            state.percent = None;
-            state.speed.clear();
-            if cancel.load(Ordering::Relaxed) {
-                state.phase = "Cancelled";
-            } else if let Err(error) = result {
-                state.phase = if state.added > 0 {
-                    "Finished with errors"
-                } else {
-                    "Download failed"
-                };
-                state.error = true;
-                if state.diagnostic.is_empty() {
-                    state.diagnostic = error.to_string();
-                }
-            } else {
-                state.phase = if state.added == 0 && state.skipped != 0 {
-                    "Already up to date"
-                } else {
-                    "Download complete"
-                };
-            }
+            finish(&mut state, cancel.load(Ordering::Relaxed), result);
             ctx.request_repaint();
         });
         state
@@ -90,6 +99,32 @@ impl Download {
 
     pub fn snapshot(&self) -> Progress {
         self.progress.lock().unwrap().clone()
+    }
+}
+
+fn finish(state: &mut Progress, cancelled: bool, result: io::Result<()>) {
+    state.finished = true;
+    state.percent = None;
+    state.transferred.clear();
+    state.speed.clear();
+    if cancelled {
+        state.phase = "Cancelled";
+    } else if let Err(error) = result {
+        state.phase = if state.added > 0 {
+            "Finished with errors"
+        } else {
+            "Download failed"
+        };
+        state.error = true;
+        if state.diagnostic.is_empty() {
+            state.diagnostic = error.to_string();
+        }
+    } else {
+        state.phase = if state.added == 0 && state.skipped != 0 {
+            "Already up to date"
+        } else {
+            "Download complete"
+        };
     }
 }
 
@@ -128,14 +163,13 @@ fn download_command(request: &Request, tools: &Tools, dest: &Path, archive: &Pat
         "--lazy-playlist",
         "--concurrent-fragments",
         "1",
-        "--embed-metadata",
         "--no-embed-info-json",
         "--print",
-        "before_dl:YR_TITLE %(title)j",
+        "before_dl:YR_ITEM %(playlist_index)s %(n_entries,playlist_count)s %(title)j",
         "--print",
-        "after_move:YR_SAVED %(id)s",
+        "after_move:YR_SAVED %(filepath)j",
         "--progress-template",
-        "download:YR_PROGRESS %(progress._percent_str)j %(progress._speed_str)j",
+        "download:YR_PROGRESS %(progress._percent_str)j %(progress._speed_str)j %(progress._downloaded_bytes_str)j %(progress._total_bytes_str,progress._total_bytes_estimate_str)j",
         "--progress-template",
         "postprocess:YR_PROCESS",
         if request.source.playlist {
@@ -144,6 +178,9 @@ fn download_command(request: &Request, tools: &Tools, dest: &Path, archive: &Pat
             "--no-playlist"
         },
     ]);
+    if request.metadata {
+        cmd.arg("--embed-metadata");
+    }
     cmd.arg("--paths")
         .arg(dest)
         .arg("--paths")
@@ -159,8 +196,10 @@ fn download_command(request: &Request, tools: &Tools, dest: &Path, archive: &Pat
                 "mp3",
                 "--audio-quality",
                 "0",
-                "--embed-thumbnail",
             ]);
+            if request.metadata {
+                cmd.arg("--embed-thumbnail");
+            }
         }
         Media::Video => request.video.configure(&mut cmd),
     }
@@ -238,9 +277,43 @@ fn execute(
     Ok(())
 }
 
+fn clean_metric(raw: Option<String>) -> String {
+    match raw {
+        Some(val) => {
+            let trimmed = val.trim();
+            if trimmed.is_empty()
+                || trimmed.eq_ignore_ascii_case("Unknown")
+                || trimmed.eq_ignore_ascii_case("NA")
+                || trimmed.eq_ignore_ascii_case("N/A")
+            {
+                String::new()
+            } else {
+                trimmed.to_owned()
+            }
+        }
+        None => String::new(),
+    }
+}
+
+fn parse_count(token: Option<&str>) -> Option<usize> {
+    token
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|&count| count > 0)
+}
+
 fn update(line: &str, progress: &Mutex<Progress>, ctx: &Context) {
     let mut state = progress.lock().unwrap();
-    if let Some(title) = line.strip_prefix("YR_TITLE ") {
+    if let Some(rest) = line.strip_prefix("YR_ITEM ") {
+        let mut parts = rest.splitn(3, ' ');
+        let index = parse_count(parts.next());
+        let total = parse_count(parts.next());
+        let title = parts.next().unwrap_or_default();
+        if let Some(idx) = index {
+            state.item_index = Some(idx);
+        }
+        if let Some(tot) = total {
+            state.item_total = Some(tot);
+        }
         state.title = serde_json::from_str::<String>(title)
             .unwrap_or_default()
             .chars()
@@ -248,10 +321,17 @@ fn update(line: &str, progress: &Mutex<Progress>, ctx: &Context) {
             .collect();
         state.phase = "Downloading";
         state.percent = None;
+        state.transferred.clear();
         state.speed.clear();
-    } else if line.starts_with("YR_SAVED ") {
+    } else if let Some(saved) = line.strip_prefix("YR_SAVED ") {
         state.added += 1;
+        if let Ok(path) = serde_json::from_str::<String>(saved.trim())
+            && let Ok(meta) = fs::metadata(&path)
+        {
+            state.saved_bytes = state.saved_bytes.saturating_add(meta.len());
+        }
         state.percent = None;
+        state.transferred.clear();
         state.speed.clear();
         state.phase = "Checking next item";
     } else if let Some(parts) = line.strip_prefix("YR_PROGRESS ") {
@@ -263,15 +343,20 @@ fn update(line: &str, progress: &Mutex<Progress>, ctx: &Context) {
         state.percent = ratio
             .filter(|value| value.is_finite())
             .map(|value| (value / 100.0).clamp(0.0, 1.0));
-        state.speed = deserializer
-            .next()
-            .and_then(Result::ok)
-            .filter(|value| value.trim() != "Unknown")
-            .unwrap_or_default();
+        state.speed = clean_metric(deserializer.next().and_then(Result::ok));
+        let done_bytes = clean_metric(deserializer.next().and_then(Result::ok));
+        let total_bytes = clean_metric(deserializer.next().and_then(Result::ok));
+        state.transferred = match (done_bytes.is_empty(), total_bytes.is_empty()) {
+            (false, false) => format!("{done_bytes} / {total_bytes}"),
+            (false, true) => done_bytes,
+            (true, false) => format!("~{total_bytes}"),
+            (true, true) => String::new(),
+        };
         state.phase = "Downloading";
     } else if line == "YR_PROCESS" {
         state.phase = "Processing media";
         state.percent = None;
+        state.transferred.clear();
         state.speed.clear();
     } else if line.contains("has already been recorded in the archive") {
         state.skipped += 1;
@@ -339,14 +424,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn protocol_reports_progress_completion_and_archive_skips() {
+    fn protocol_reports_progress_completion_playlist_counts_and_archive_skips() {
+        let temp = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(temp.path(), vec![0u8; 2048]).unwrap();
+        let saved_line = format!(
+            "YR_SAVED {}",
+            serde_json::to_string(&temp.path().display().to_string()).unwrap()
+        );
+
         let progress = Mutex::new(Progress::default());
         let ctx = Context::default();
-        update(r#"YR_TITLE "Night Train""#, &progress, &ctx);
-        update(r#"YR_PROGRESS " 42.0%" " 1.25MiB/s""#, &progress, &ctx);
-        assert_eq!(progress.lock().unwrap().percent, Some(0.42));
+        update(r#"YR_ITEM 51 150 "Night Train""#, &progress, &ctx);
+        update(
+            r#"YR_PROGRESS " 42.0%" " 1.25MiB/s" " 3.10MiB" " 7.40MiB""#,
+            &progress,
+            &ctx,
+        );
+        {
+            let snap = progress.lock().unwrap();
+            assert_eq!(snap.percent, Some(0.42));
+            assert_eq!(snap.item_index, Some(51));
+            assert_eq!(snap.item_total, Some(150));
+            assert_eq!(snap.transferred, "3.10MiB / 7.40MiB");
+            let overall = snap.playlist_fraction().unwrap();
+            assert!((overall - (50.42 / 150.0)).abs() < 0.001);
+        }
         update("YR_PROCESS", &progress, &ctx);
-        update("YR_SAVED song123abcd", &progress, &ctx);
+        update(&saved_line, &progress, &ctx);
         update(
             "[download] existing has already been recorded in the archive",
             &progress,
@@ -355,8 +459,105 @@ mod tests {
         update("ERROR: This video is unavailable", &progress, &ctx);
         let report = progress.into_inner().unwrap();
         assert_eq!((report.added, report.skipped, report.failed), (1, 1, 1));
+        assert_eq!(report.saved_bytes, 2048);
         assert_eq!(report.title, "Night Train");
         assert!(report.percent.is_none());
+        assert!(report.transferred.is_empty());
+    }
+
+    #[test]
+    fn metadata_flag_controls_embed_arguments_for_music_and_video() {
+        let dummy_tool = |name: &str| crate::tools::Tool {
+            path: PathBuf::from(format!(r"C:\Tools\{name}")),
+            version: "1.0.0".into(),
+            source: "Test",
+        };
+        let tools = Tools {
+            rows: [
+                Some(dummy_tool("yt-dlp.exe")),
+                Some(dummy_tool("ffmpeg.exe")),
+                Some(dummy_tool("ffprobe.exe")),
+                None,
+            ],
+            ..Tools::default()
+        };
+        let dest = Path::new(r"C:\Downloads");
+        let archive = Path::new(r"C:\Temp\archive.txt");
+
+        let with_meta = Request {
+            source: crate::request::Source {
+                url: "https://www.youtube.com/watch?v=abcdefghijk".into(),
+                id: "abcdefghijk".into(),
+                playlist: false,
+            },
+            destination: dest.to_owned(),
+            media: Media::Music,
+            naming: Naming::TitleArtist,
+            metadata: true,
+            video: crate::video::Video::default(),
+        };
+        let cmd_on = download_command(&with_meta, &tools, dest, archive);
+        let args_on: Vec<_> = cmd_on.get_args().map(|a| a.to_string_lossy()).collect();
+        assert!(args_on.contains(&"--embed-metadata".into()));
+        assert!(args_on.contains(&"--embed-thumbnail".into()));
+        assert!(args_on.windows(2).any(|w| w == ["--audio-quality", "0"]));
+
+        let without_meta = Request {
+            metadata: false,
+            ..with_meta
+        };
+        let cmd_off = download_command(&without_meta, &tools, dest, archive);
+        let args_off: Vec<_> = cmd_off.get_args().map(|a| a.to_string_lossy()).collect();
+        assert!(!args_off.contains(&"--embed-metadata".into()));
+        assert!(!args_off.contains(&"--embed-thumbnail".into()));
+    }
+
+    #[test]
+    fn finish_sets_accurate_phase_and_clears_transient_fields() {
+        let mut p = Progress {
+            percent: Some(0.5),
+            speed: "1.5MiB/s".into(),
+            added: 1,
+            ..Progress::default()
+        };
+        finish(&mut p, false, Ok(()));
+        assert!(p.finished);
+        assert!(!p.error);
+        assert_eq!(p.phase, "Download complete");
+        assert!(p.percent.is_none());
+        assert!(p.speed.is_empty());
+
+        let mut p = Progress {
+            skipped: 3,
+            ..Progress::default()
+        };
+        finish(&mut p, false, Ok(()));
+        assert_eq!(p.phase, "Already up to date");
+        assert!(!p.error);
+
+        let mut p = Progress {
+            added: 1,
+            failed: 1,
+            ..Progress::default()
+        };
+        finish(&mut p, false, Err(io::Error::other("partial")));
+        assert_eq!(p.phase, "Finished with errors");
+        assert!(p.error);
+        assert_eq!(p.diagnostic, "partial");
+
+        let mut p = Progress::default();
+        finish(&mut p, false, Err(io::Error::other("boom")));
+        assert_eq!(p.phase, "Download failed");
+        assert!(p.error);
+
+        let mut p = Progress::default();
+        finish(
+            &mut p,
+            true,
+            Err(io::Error::new(io::ErrorKind::Interrupted, "Cancelled")),
+        );
+        assert_eq!(p.phase, "Cancelled");
+        assert!(!p.error);
     }
 }
 
