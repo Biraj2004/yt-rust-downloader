@@ -30,6 +30,7 @@ fn resource_compiler() -> PathBuf {
 fn main() {
     println!("cargo:rerun-if-changed=docs/assets/icon.ico");
     println!("cargo:rerun-if-changed=packaging/app.rc");
+    println!("cargo:rerun-if-changed=packaging/app.def");
     let target = env::var("TARGET").unwrap();
     assert!(
         target.starts_with("x86_64-pc-windows-"),
@@ -63,4 +64,15 @@ fn main() {
         "cargo:rustc-link-arg-bin=yt-rust-downloader={}",
         output.display()
     );
+    if target.ends_with("msvc") {
+        println!("cargo:rustc-link-arg-bin=yt-rust-downloader=/EXPORT:RTSSHooksCompatibility,DATA");
+    } else {
+        let def = Path::new("packaging/app.def")
+            .canonicalize()
+            .expect("packaging/app.def");
+        println!(
+            "cargo:rustc-link-arg-bin=yt-rust-downloader={}",
+            def.display()
+        );
+    }
 }

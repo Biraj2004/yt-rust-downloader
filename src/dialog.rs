@@ -104,18 +104,53 @@ pub fn pick(owner: isize, folder: bool, initial: &Path) -> io::Result<Option<Pat
     }
 }
 
+pub fn clean_path(path: &Path) -> String {
+    let display = path.to_string_lossy();
+    if let Some(rest) = display.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = display.strip_prefix(r"\\?\") {
+        rest.to_owned()
+    } else {
+        display.into_owned()
+    }
+}
+
 pub fn open_folder(path: &Path) -> io::Result<()> {
+    if !path.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "The download folder is unavailable. Reconnect the drive or check whether the folder moved.",
+        ));
+    }
     let explorer = env::var_os("SystemRoot")
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("SystemRoot is unavailable."))?
         .join("explorer.exe");
-    let display = path.to_string_lossy();
-    let unc = display
-        .strip_prefix(r"\\?\UNC\")
-        .map(|rest| format!(r"\\{rest}"));
-    let argument = unc
-        .as_deref()
-        .or_else(|| display.strip_prefix(r"\\?\"))
-        .unwrap_or(&display);
+    let argument = clean_path(path);
     hidden(explorer).arg(argument).spawn().map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clean_path_strips_windows_verbatim_prefixes() {
+        assert_eq!(
+            clean_path(Path::new(r"\\?\C:\Users\Test\Music")),
+            r"C:\Users\Test\Music"
+        );
+        assert_eq!(
+            clean_path(Path::new(r"\\?\UNC\server\share\Music")),
+            r"\\server\share\Music"
+        );
+        assert_eq!(clean_path(Path::new(r"D:\Downloads")), r"D:\Downloads");
+    }
+
+    #[test]
+    fn open_folder_errors_cleanly_when_directory_is_missing() {
+        let missing = std::env::temp_dir().join("yt-rust-downloader-nonexistent-folder-check");
+        let err = open_folder(&missing).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
 }

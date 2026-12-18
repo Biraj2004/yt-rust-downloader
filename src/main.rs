@@ -14,6 +14,11 @@ mod video;
 
 use eframe::egui;
 
+// Instructs RivaTuner Statistics Server (RTSS) not to inject or draw an FPS overlay.
+#[allow(non_upper_case_globals)]
+#[unsafe(no_mangle)]
+pub static RTSSHooksCompatibility: u32 = 0;
+
 fn main() -> eframe::Result {
     // The shell uses the same identity as the Start menu shortcut.
     unsafe {
@@ -31,8 +36,7 @@ fn main() -> eframe::Result {
     );
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([960.0, 560.0])
-            .with_min_inner_size([680.0, 460.0])
+            .with_inner_size(placement::DEFAULT_SIZE)
             .with_icon(egui::IconData {
                 rgba: bitmap.into_raw(),
                 width,
