@@ -6,3 +6,6 @@
 Thumbs.db
 .DS_Store
 /executables/
+/BRAND_GUIDE.md
+/site/node_modules/
+/site/tsconfig.tsbuildinfo

@@ -1,0 +1,21 @@
+{
+  "name": "YT Rust Downloader",
+  "short_name": "YT Rust",
+  "description": "A fast, lightweight native Windows app for saving YouTube music and video without Electron overhead.",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#141317",
+  "theme_color": "#141317",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
