@@ -1,0 +1,50 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource/jetbrains-mono";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: #141317;
+  --color-rail: #1a181e;
+  --color-surface: #1f1d24;
+  --color-surface-hover: #27242c;
+  --color-field: #26232b;
+  --color-rule: #3c3641;
+  --color-ink: #f6eff3;
+  --color-muted: #baadb7;
+  --color-rose: #f8a9b9;
+  --color-rose-hover: #ffc2cf;
+  --color-rose-active: #e690a3;
+  --color-rose-bg: #402831;
+  --color-green: #9dd9b8;
+  --color-green-bg: #1f3329;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: var(--color-canvas);
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-rule);
+    border-radius: 9999px;
+    border: 2px solid var(--color-canvas);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--color-muted);
+  }
+}

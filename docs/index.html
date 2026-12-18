@@ -1,59 +1,31 @@
 <!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Save YouTube and YouTube Music links as MP3, MKV or MP4 with a native Windows app.">
-  <meta name="theme-color" content="#131319">
-  <title>YT Rust Downloader</title>
-  <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
-</head>
-<body>
-  <header class="shell">
-    <a class="brand" href="./"><img src="assets/icon.svg" width="38" height="38" alt="">YT Rust Downloader</a>
-    <a href="https://github.com/Biraj2004/yt-rust-downloader">GitHub</a>
-  </header>
-  <main class="shell">
-    <section class="hero" aria-labelledby="title">
-      <img src="assets/icon.svg" width="100" height="100" alt="">
-      <h1 id="title">YT Rust Downloader</h1>
-      <p>Save YouTube music and video to a folder you choose.</p>
-      <div class="actions">
-        <a class="primary" href="https://github.com/Biraj2004/yt-rust-downloader/releases">Windows downloads</a>
-        <a class="secondary" href="https://github.com/Biraj2004/yt-rust-downloader/blob/main/guide/USAGE.md">User guide</a>
-      </div>
-      <small>Windows 10 and 11 · x64</small>
-    </section>
-
-    <section class="features" aria-label="Download options">
-      <article>
-        <h2>Music</h2>
-        <p>Save a song or playlist as MP3 with available tags and artwork. Choose title or title and artist for file names.</p>
-      </article>
-      <article>
-        <h2>Video</h2>
-        <p>Save MKV or MP4 at up to 4K or the best available resolution. Choose H.265 when you need that codec.</p>
-      </article>
-      <article>
-        <h2>Playlist updates</h2>
-        <p>Download the same playlist to the same location. The app finds the original folder and skips files already on disk.</p>
-      </article>
-    </section>
-
-    <section class="setup" aria-labelledby="setup">
-      <h2 id="setup">First run</h2>
-      <ol>
-        <li>Open the portable Windows executable.</li>
-        <li>Open Tools to verify your system tools or set up missing ones.</li>
-        <li>Paste a link, choose a folder and download.</li>
-      </ol>
-      <a href="https://github.com/Biraj2004/yt-rust-downloader/blob/main/guide/USAGE.md#download-tools">Set up download tools</a>
-    </section>
-  </main>
-  <footer class="shell">
-    Built with Rust, egui, yt-dlp and FFmpeg.
-    <a href="https://github.com/Biraj2004/yt-rust-downloader#credits">Credits</a>
-  </footer>
-</body>
+<html lang="en" class="dark scroll-smooth">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>YT Rust Downloader — Native Windows YouTube Music &amp; Video Downloader</title>
+    <meta
+      name="description"
+      content="A 4.49 MB native Rust + egui Windows downloader using 29 MiB idle RAM. Save best-quality MP3 (VBR 0), 4K MKV/MP4 video, and 150+ item playlists without Electron overhead."
+    />
+    <meta name="theme-color" content="#141317" />
+    <meta property="og:title" content="YT Rust Downloader" />
+    <meta
+      property="og:description"
+      content="Fast, lightweight native Windows downloader for YouTube music and video built with Rust, egui, yt-dlp, and FFmpeg."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="assets/icon-512.png" />
+    <link rel="icon" href="assets/icon.svg" type="image/svg+xml" />
+    <link rel="icon" href="assets/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32x32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16x16.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png" />
+    <link rel="manifest" href="assets/site.webmanifest" />
+    <script type="module" crossorigin src="./web/index-BIBEuC40.js"></script>
+    <link rel="stylesheet" crossorigin href="./web/index-MyetGzfD.css">
+  </head>
+  <body class="bg-canvas text-ink antialiased selection:bg-rose-bg selection:text-rose">
+    <div id="root"></div>
+  </body>
 </html>
