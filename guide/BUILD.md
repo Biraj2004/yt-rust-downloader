@@ -27,3 +27,16 @@ The optional per-user Inno Setup package is built by running the script without 
 4. Enable GitHub Pages with GitHub Actions as the source and run **Publish website**. Its deploy artifact comes from `docs/`.
 
 The SVG is the icon source. Update the matching vector geometry in `packaging/generate-icon.ps1` when the mark changes. Run it to generate the PNG and multiresolution ICO. The Windows shell uses the ICO and the running interface uses the PNG.
+
+## GitHub Pages website
+
+The React source is in `site/`. The build writes HTML and bundles to `docs/`, alongside the shared app icon and screenshots. Use Node.js 22 or later.
+
+```powershell
+npm --prefix site ci
+npm --prefix site run dev
+npm --prefix site run build
+npm --prefix site run preview
+```
+
+Test the production preview at mobile, tablet portrait, tablet landscape, and desktop widths. Exercise the screenshot tabs with touch and keyboard, the playlist example, and the release and guide links. Open the site from the repository subpath to check asset URLs.

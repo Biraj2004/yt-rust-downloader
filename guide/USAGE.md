@@ -30,6 +30,7 @@ Press **Enter** inside the link field or click the primary **Download** button t
 The app checks Windows machine and user PATH at startup, on **Recheck PATH**, and before downloads.
 
 - **Set up missing tools**: Downloads SHA-256 verified Windows x64 builds of `yt-dlp`, `FFmpeg` + `FFprobe`, and `Deno` over HTTPS into `%LOCALAPPDATA%\YT Rust Downloader\engines`.
+- **Check for update** refreshes an app-managed copy from its publisher. Update system-managed tools with their original installer or package manager, then select **Recheck PATH**.
 - **Locate…** / **Use Windows PATH**: Point any binary to a custom `.exe` or restore automatic PATH discovery. Right-click any detected path to copy it.
 
 ## Security & privacy

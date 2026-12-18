@@ -21,7 +21,7 @@ YT Rust Downloader is a native Windows x64 desktop app built in Rust (`egui`/`ef
 
 ## Design & resource decisions
 
-- **Zero Electron / WebView2 overhead**: Event-driven `egui` renders via `glow`, repainting only on user input and worker notifications (~4.49 MB portable EXE, ~29 MiB private memory / ~61 MiB working set idle, `0%` idle CPU, ~293 ms startup on Windows x64).
+- **Desktop rendering.** Event-driven `egui` renders via `glow`. The v1.0.3 x64 EXE measured 4.27 MiB before external tools. On Windows 10 build 19045 it used 30.8 MiB of private memory and 69.7 MiB of working set 12 seconds after launch with no download running.
 - **RTSS overlay suppression**: `src/main.rs` exports `RTSSHooksCompatibility = 0` via `packaging/app.def` (GNU) and `/EXPORT:RTSSHooksCompatibility,DATA` (MSVC) so RivaTuner Statistics Server skips OpenGL overlay injection.
 - **Per-item + playlist progress without overhead**: `yt-dlp` streams `YR_ITEM %(playlist_index)s %(n_entries,playlist_count)s %(title)j`, `YR_PROGRESS` (percentage, speed, downloaded/total bytes), and `YR_SAVED %(filepath)j` inside the single lazy-playlist run—zero extra network queries and bounded string buffers in memory.
 - **Non-blocking folder metrics**: `storage::folder_stats` performs a shallow single-directory scan of non-empty media files on a background thread at startup, destination change, and download completion.
@@ -44,3 +44,5 @@ To verify managed tool downloads into an isolated directory:
 $env:LOCALAPPDATA = Join-Path (Get-Location) '.local/managed-test'
 cargo test --locked installs_and_rechecks_managed_packages -- --ignored --nocapture
 ```
+
+For site verification, build and preview from `site/` using [BUILD.md](BUILD.md). Test 390×844 phone, 768×1024 tablet portrait, 1024×768 tablet landscape, and 1440×900 desktop. Check the menu, keyboard navigation in the screenshot tabs, full-size previews, playlist example, release links, and horizontal overflow. Refresh the four previews from the current Windows build after changing the app layout. Hide local directory names in the Tools screenshot.

@@ -1,7 +1,7 @@
 {
   "name": "yt-rust-downloader-site",
   "private": true,
-  "version": "1.0.2",
+  "version": "1.0.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@fontsource-variable/plus-jakarta-sans": "^5.2.5",
-    "@fontsource/jetbrains-mono": "^5.2.5",
     "@phosphor-icons/react": "^2.1.7",
     "motion": "^12.6.0",
     "react": "^19.0.0",

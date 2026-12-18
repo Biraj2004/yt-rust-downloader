@@ -11,10 +11,10 @@ foreach ($size in $allSizes) {
     $canvas.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $canvas.ScaleTransform($size / 256.0, $size / 256.0)
 
-    $background = [Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml('#432b34'))
-    $pillBrush = [Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml('#ee8da6'))
-    $playBrush = [Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml('#432b34'))
-    $playPen = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#432b34'), 4)
+    $background = [Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml('#f8a9b9'))
+    $pillBrush = [Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml('#52313d'))
+    $playBrush = [Drawing.SolidBrush]::new([Drawing.ColorTranslator]::FromHtml('#f8a9b9'))
+    $playPen = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#f8a9b9'), 4)
     $playPen.LineJoin = [Drawing.Drawing2D.LineJoin]::Round
 
     $tile = [Drawing.Drawing2D.GraphicsPath]::new()
@@ -41,8 +41,8 @@ foreach ($size in $allSizes) {
     $canvas.FillPolygon($playBrush, $triangle)
     $canvas.DrawPolygon($playPen, $triangle)
 
-    $arrow = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#ffcfdb'), 15)
-    $tray = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#ee8da6'), 14)
+    $arrow = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#392831'), 15)
+    $tray = [Drawing.Pen]::new([Drawing.ColorTranslator]::FromHtml('#392831'), 14)
     foreach ($pen in @($arrow, $tray)) {
         $pen.StartCap = [Drawing.Drawing2D.LineCap]::Round
         $pen.EndCap = [Drawing.Drawing2D.LineCap]::Round

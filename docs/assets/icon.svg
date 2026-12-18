@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
   <title>YT Rust Downloader icon</title>
-  <rect x="12" y="12" width="232" height="232" rx="57" fill="#432b34"/>
-  <rect x="68" y="44" width="120" height="72" rx="22" fill="#ee8da6"/>
-  <path d="M117 64 L147 80 L117 96 Z" fill="#432b34" stroke="#432b34" stroke-linejoin="round" stroke-width="4"/>
-  <path d="M128 128v42m-26-24 26 25 26-25" fill="none" stroke="#ffcfdb" stroke-linecap="round" stroke-linejoin="round" stroke-width="15"/>
-  <path d="M68 172v16a14 14 0 0 0 14 14h92a14 14 0 0 0 14-14v-16" fill="none" stroke="#ee8da6" stroke-linecap="round" stroke-width="14"/>
+  <rect x="12" y="12" width="232" height="232" rx="57" fill="#f8a9b9"/>
+  <rect x="68" y="44" width="120" height="72" rx="22" fill="#52313d"/>
+  <path d="M117 64 L147 80 L117 96 Z" fill="#f8a9b9" stroke="#f8a9b9" stroke-linejoin="round" stroke-width="4"/>
+  <path d="M128 128v42m-26-24 26 25 26-25" fill="none" stroke="#392831" stroke-linecap="round" stroke-linejoin="round" stroke-width="15"/>
+  <path d="M68 172v16a14 14 0 0 0 14 14h92a14 14 0 0 0 14-14v-16" fill="none" stroke="#392831" stroke-linecap="round" stroke-width="14"/>
 </svg>

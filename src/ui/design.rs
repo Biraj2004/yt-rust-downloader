@@ -533,13 +533,13 @@ pub fn about(ui: &mut Ui, mark: egui::TextureId) {
                 .rounding(14.0)
                 .inner_margin(Margin::same(6.0))
                 .show(ui, |ui| {
-                    ui.image((mark, vec2(58.0, 58.0)));
+                    ui.image((mark, vec2(64.0, 64.0)));
                 });
             ui.add_space(10.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new("YT Rust Downloader").size(24.0).strong());
+                ui.label(RichText::new("YT Rust Downloader").size(29.0).strong());
                 ui.label(
-                    RichText::new("Native Windows downloader for YouTube music & video")
+                    RichText::new("YouTube music and video downloader for Windows")
                         .color(DIM)
                         .size(13.5),
                 );
@@ -555,11 +555,7 @@ pub fn about(ui: &mut Ui, mark: egui::TextureId) {
                     pill(ui, "Windows x64", DIM, FIELD, RULE);
                     pill(ui, "MIT License", DIM, FIELD, RULE);
                     ui.add_space(4.0);
-                    ui.label(
-                        RichText::new("Created & maintained by")
-                            .color(DIM)
-                            .size(13.0),
-                    );
+                    ui.label(RichText::new("Maintained by").color(DIM).size(13.0));
                     ui.hyperlink_to(
                         RichText::new("Biraj Sarkar").size(13.0).color(ROSE),
                         "https://github.com/Biraj2004",
@@ -602,39 +598,8 @@ pub fn about(ui: &mut Ui, mark: egui::TextureId) {
 
     ui.add_space(12.0);
 
-    let features = [
-        (
-            Icon::Music,
-            "Audio",
-            "Best MP3 quality (VBR 0) with optional metadata tags, cover art and custom naming.",
-        ),
-        (
-            Icon::Video,
-            "Video",
-            "MKV or MP4 up to 4K or best available, optional H.265, metadata and captions.",
-        ),
-        (
-            Icon::Check,
-            "Smart playlists",
-            "Dual per-track & playlist progress, ID-tracked folders and skip archive on refresh.",
-        ),
-    ];
-    if ui.available_width() >= 640.0 {
-        ui.columns(3, |cols| {
-            for (index, &(icon, heading, copy)) in features.iter().enumerate() {
-                feature_card(&mut cols[index], icon, heading, copy);
-            }
-        });
-    } else {
-        for &(icon, heading, copy) in &features {
-            feature_card(ui, icon, heading, copy);
-            ui.add_space(8.0);
-        }
-    }
-
-    ui.add_space(14.0);
-    ui.label(RichText::new("Credits & Open Source").size(17.0).strong());
-    ui.add_space(6.0);
+    ui.label(RichText::new("Credits").size(20.0).strong());
+    ui.add_space(7.0);
 
     const ENGINE: [(&str, &str, &str); 4] = [
         (
@@ -691,19 +656,6 @@ pub fn about(ui: &mut Ui, mark: egui::TextureId) {
         ui.add_space(10.0);
         credits_card(ui, "Design & interface", &DESIGN);
     }
-}
-
-fn feature_card(ui: &mut Ui, icon: Icon, heading: &str, copy: &str) {
-    surface(ui, |ui| {
-        ui.set_min_height(64.0);
-        ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(ICON_BOX, ICON_BOX), Sense::hover());
-            icon.paint(ui, rect.min, ROSE);
-            ui.label(RichText::new(heading).size(14.5).strong());
-        });
-        ui.add_space(4.0);
-        ui.add(egui::Label::new(RichText::new(copy).color(DIM).size(12.5)).wrap());
-    });
 }
 
 fn credits_card(ui: &mut Ui, heading: &str, projects: &[(&str, &str, &str)]) {

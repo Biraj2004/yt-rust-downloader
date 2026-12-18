@@ -529,9 +529,9 @@ impl App {
                 "Download music"
             },
             if video {
-                "Save a YouTube video or playlist as MKV or MP4 up to 4K"
+                "MKV or MP4 for a video or a playlist."
             } else {
-                "Save tracks or playlists in best MP3 quality (VBR 0) with tags and cover art"
+                "MP3 for a track or a playlist, with optional tags and artwork."
             },
         );
         let busy = self.busy();
@@ -555,6 +555,13 @@ impl App {
             && self.scan.is_none()
             && self.updater.is_none()
             && self.picker.is_none();
+        if let Some(task) = &self.download {
+            let progress = task.snapshot();
+            if task.media == media || !progress.finished {
+                self.status(ui, &progress);
+                ui.add_space(14.0);
+            }
+        }
         let can_submit = !busy && ready && {
             let link = if video {
                 &self.video_link
@@ -691,6 +698,8 @@ impl App {
                 ui.add_space(10.0);
                 ui.separator();
                 ui.add_space(8.0);
+                ui.label(RichText::new("Output options").size(16.0).strong());
+                ui.add_space(4.0);
                 if video {
                     self.video_options(ui);
                 } else {
@@ -743,52 +752,37 @@ impl App {
                 }
             });
         }
-        if let Some(task) = &self.download {
-            let progress = task.snapshot();
-            if task.media == media || !progress.finished {
-                ui.add_space(10.0);
-                self.status(ui, &progress);
-            }
-        }
     }
 
     fn music_options(&mut self, ui: &mut Ui) {
         let old_naming = self.settings.naming;
         let old_meta = self.settings.music_metadata;
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("File name").strong());
-            ui.add_space(4.0);
-            segmented(
-                ui,
-                &mut self.settings.naming,
-                &[
-                    (Naming::TitleArtist, "Title – Artist"),
-                    (Naming::Title, "Title only"),
-                ],
-            );
-            ui.add_space(8.0);
-            let example = match self.settings.naming {
-                Naming::TitleArtist => "Example: Track - Artist [id].mp3",
-                Naming::Title => "Example: Track [id].mp3",
-            };
-            ui.label(RichText::new(example).color(DIM).size(12.5));
-        });
-        ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new("Audio").strong());
-            ui.add_space(4.0);
-            pill(
-                ui,
-                "Best MP3 quality (VBR 0)",
-                GREEN,
-                GREEN_BG,
-                GREEN.gamma_multiply(0.4),
-            );
-            ui.add_space(10.0);
-            ui.checkbox(&mut self.settings.music_metadata, "Embed metadata")
+        egui::Grid::new("music-output-options")
+            .num_columns(2)
+            .spacing(vec2(16.0, 8.0))
+            .show(ui, |ui| {
+                ui.label("File name");
+                segmented(
+                    ui,
+                    &mut self.settings.naming,
+                    &[
+                        (Naming::TitleArtist, "Title – Artist"),
+                        (Naming::Title, "Title only"),
+                    ],
+                );
+                ui.end_row();
+                ui.label("Audio");
+                ui.label(RichText::new("MP3 · VBR 0").color(DIM));
+                ui.end_row();
+                ui.label("Metadata");
+                ui.checkbox(
+                    &mut self.settings.music_metadata,
+                    "Embed tags and cover art",
+                )
                 .action()
-                .on_hover_text("Include title, artist, album tags and embedded cover artwork.");
-        });
+                .on_hover_text("Include available title, artist, album and cover artwork.");
+                ui.end_row();
+            });
         if old_naming != self.settings.naming || old_meta != self.settings.music_metadata {
             self.save();
         }
@@ -797,11 +791,10 @@ impl App {
     fn video_options(&mut self, ui: &mut Ui) {
         let old = self.settings.video.unwrap_or_default();
         let mut video = old;
-        egui::Grid::new("video-options-grid")
-            .num_columns(4)
-            .spacing(vec2(16.0, 10.0))
-            .show(ui, |ui| {
-                ui.label(RichText::new("Format").strong());
+        ui.horizontal_wrapped(|ui| {
+            ui.vertical(|ui| {
+                ui.set_width(210.0_f32.min(ui.available_width()));
+                ui.label(RichText::new("Container").color(DIM).size(13.0));
                 segmented(
                     ui,
                     &mut video.container,
@@ -810,9 +803,22 @@ impl App {
                         (Container::Mp4, Container::Mp4.label()),
                     ],
                 );
-                ui.label(RichText::new("Resolution").strong());
+                ui.add_space(6.0);
+                ui.label(RichText::new("Video codec").color(DIM).size(13.0));
+                ui.horizontal(|ui| {
+                    segmented(
+                        ui,
+                        &mut video.codec,
+                        &[(Codec::Auto, "Auto"), (Codec::Hevc, "H.265")],
+                    );
+                })
+                .response
+                .on_hover_text("Auto copies the source stream. H.265 encodes with FFmpeg.");
+            });
+            ui.vertical(|ui| {
+                ui.label(RichText::new("Resolution").color(DIM).size(13.0));
                 egui::ComboBox::from_id_source("quality")
-                    .width(138.0)
+                    .width(150.0)
                     .selected_text(video.quality.label())
                     .show_ui(ui, |ui| {
                         for quality in Quality::ALL {
@@ -822,33 +828,15 @@ impl App {
                     })
                     .response
                     .action();
-                ui.end_row();
-
-                ui.label(RichText::new("Video codec").strong());
-                let hevc_tip = "Encode with FFmpeg. Takes longer than copying the original stream.";
-                ui.horizontal(|ui| {
-                    segmented(
-                        ui,
-                        &mut video.codec,
-                        &[(Codec::Auto, "Auto"), (Codec::Hevc, "H.265")],
-                    );
-                })
-                .response
-                .on_hover_text(hevc_tip);
-                ui.label(RichText::new("Options").strong());
-                ui.horizontal_wrapped(|ui| {
-                    ui.checkbox(&mut video.metadata, "Embed metadata")
-                        .action()
-                        .on_hover_text(
-                            "Include title, uploader, chapters and embedded thumbnail artwork.",
-                        );
-                    ui.add_space(6.0);
-                    ui.checkbox(&mut video.subtitles, "Embed subtitles")
-                        .action()
-                        .on_hover_text("Include available human-authored captions.");
-                });
-                ui.end_row();
+                ui.add_space(5.0);
+                ui.checkbox(&mut video.metadata, "Embed metadata")
+                    .action()
+                    .on_hover_text("Include available title, chapters and artwork.");
+                ui.checkbox(&mut video.subtitles, "Embed subtitles")
+                    .action()
+                    .on_hover_text("Include available human-authored captions.");
             });
+        });
         if video != old {
             self.settings.video = Some(video);
             self.save();
@@ -1334,10 +1322,10 @@ fn style(ctx: &Context) -> egui::Style {
 }
 
 fn header(ui: &mut Ui, heading: &str, subtitle: &str) {
-    ui.label(RichText::new(heading).size(24.0).strong());
+    ui.label(RichText::new(heading).size(29.0).strong());
     ui.add_space(2.0);
     ui.label(RichText::new(subtitle).color(DIM).size(13.5));
-    ui.add_space(10.0);
+    ui.add_space(15.0);
 }
 
 impl eframe::App for App {
