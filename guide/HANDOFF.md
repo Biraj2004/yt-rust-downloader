@@ -45,4 +45,4 @@ $env:LOCALAPPDATA = Join-Path (Get-Location) '.local/managed-test'
 cargo test --locked installs_and_rechecks_managed_packages -- --ignored --nocapture
 ```
 
-For site verification, build and preview from `site/` using [BUILD.md](BUILD.md). Test 390×844 phone, 768×1024 tablet portrait, 1024×768 tablet landscape, and 1440×900 desktop. Check the menu, keyboard navigation in the screenshot tabs, full-size previews, playlist example, release links, and horizontal overflow. Refresh the four previews from the current Windows build after changing the app layout. Hide local directory names in the Tools screenshot.
+For site verification, build and preview from `site/` using [BUILD.md](BUILD.md). Test 390×844 phone, 768×1024 tablet portrait, 1024×768 tablet landscape, and 1440×900 desktop. Keep the four native WebP screenshots at the same dimensions and update the declared image size and preview ratio together when recapturing them. Hide local directory names in the Tools screenshot.

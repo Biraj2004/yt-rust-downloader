@@ -39,4 +39,4 @@ npm --prefix site run build
 npm --prefix site run preview
 ```
 
-Test the production preview at mobile, tablet portrait, tablet landscape, and desktop widths. Exercise the screenshot tabs with touch and keyboard, the playlist example, and the release and guide links. Open the site from the repository subpath to check asset URLs.
+Test the production preview at mobile, tablet portrait, tablet landscape, and desktop widths. Switch screenshot tabs with touch and keyboard and check that the gallery and sections below it keep their positions. In fullscreen, check fit, actual-size panning, navigation, and close via the toolbar, Escape, and the area around the screenshot. Closing should return focus to the fullscreen button and preserve scroll position. Open the site from the repository subpath to check asset URLs.

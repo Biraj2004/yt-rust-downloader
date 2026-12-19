@@ -2,6 +2,9 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import { ArrowDown } from "@phosphor-icons/react/dist/csr/ArrowDown";
 import { ArrowDownRight } from "@phosphor-icons/react/dist/csr/ArrowDownRight";
 import { ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
+import { ArrowsOut } from "@phosphor-icons/react/dist/csr/ArrowsOut";
+import { CaretLeft } from "@phosphor-icons/react/dist/csr/CaretLeft";
+import { CaretRight } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { Check } from "@phosphor-icons/react/dist/csr/Check";
 import { DownloadSimple } from "@phosphor-icons/react/dist/csr/DownloadSimple";
 import { FilmStrip } from "@phosphor-icons/react/dist/csr/FilmStrip";
@@ -9,6 +12,8 @@ import { FolderOpen } from "@phosphor-icons/react/dist/csr/FolderOpen";
 import { GithubLogo } from "@phosphor-icons/react/dist/csr/GithubLogo";
 import { Info } from "@phosphor-icons/react/dist/csr/Info";
 import { List } from "@phosphor-icons/react/dist/csr/List";
+import { MagnifyingGlassMinus } from "@phosphor-icons/react/dist/csr/MagnifyingGlassMinus";
+import { MagnifyingGlassPlus } from "@phosphor-icons/react/dist/csr/MagnifyingGlassPlus";
 import { MusicNote } from "@phosphor-icons/react/dist/csr/MusicNote";
 import { SlidersHorizontal } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
 import { X } from "@phosphor-icons/react/dist/csr/X";
@@ -23,6 +28,19 @@ const screens = [
   { name: "Tools", icon: SlidersHorizontal, file: "tools", description: "See which binaries are active, recheck PATH, and update app-managed copies." },
   { name: "About", icon: Info, file: "about", description: "Find the release version, project links, and the people and tools behind the app." },
 ];
+const screenshotSize = { width: 1197, height: 688 };
+
+function ScreenshotImage({ file, name, priority = false }: {
+  file: string;
+  name: string;
+  priority?: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <p className="preview-error" role="status">The {name} screenshot couldn’t load.</p>;
+  return <img className="app-shot" src={`assets/preview-${file}.webp`}
+    {...screenshotSize} alt={`YT Rust Downloader ${name} screen`}
+    fetchPriority={priority ? "high" : "auto"} decoding="async" onError={() => setFailed(true)} />;
+}
 
 const matrix = [
   ["Output", "MP3 with VBR quality 0", "MKV or MP4"],
@@ -60,7 +78,10 @@ function Navigation() {
       <div className="shell header-inner">
         <a className="brand" href="./"><img src="assets/icon.svg" alt="" width="35" height="35" />YT Rust Downloader</a>
         <button ref={menu} className="menu-toggle" aria-controls="site-nav" aria-expanded={open}
-          aria-label={open ? "Close menu" : "Open menu"} onClick={() => setOpen(!open)}>
+          aria-label={open ? "Close menu" : "Open menu"} onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+            setOpen((value) => !value);
+          }}>
           {open ? <X aria-hidden="true" /> : <List aria-hidden="true" />}
         </button>
         <nav id="site-nav" aria-label="Main" className={open ? "nav-links open" : "nav-links"}>
@@ -76,15 +97,22 @@ function Navigation() {
 
 function ScreenshotPreview() {
   const [active, setActive] = useState(0);
+  const [viewing, setViewing] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
   const reduce = useReducedMotion();
   const tabs = useRef<Array<HTMLButtonElement | null>>([]);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const current = screens[active];
+
+  const adjacent = (index: number, step: number) => (index + step + screens.length) % screens.length;
 
   function moveTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let next: number;
     switch (event.key) {
-      case "ArrowRight": next = (index + 1) % screens.length; break;
-      case "ArrowLeft": next = (index + screens.length - 1) % screens.length; break;
+      case "ArrowRight": next = adjacent(index, 1); break;
+      case "ArrowLeft": next = adjacent(index, -1); break;
       case "Home": next = 0; break;
       case "End": next = screens.length - 1; break;
       default: return;
@@ -94,7 +122,13 @@ function ScreenshotPreview() {
     tabs.current[next]?.focus();
   }
 
+  function selectInViewer(step: number) {
+    setZoomed(false);
+    setActive((index) => adjacent(index, step));
+  }
+
   return (
+    <>
     <figure className="preview">
       <div className="preview-tabs" role="tablist" aria-label="Windows app screens">
         {screens.map(({ name, icon: Icon, file }, i) => (
@@ -106,22 +140,73 @@ function ScreenshotPreview() {
           </button>
         ))}
       </div>
+      <div className="preview-stage">
       {screens.map((screen) => (
         <div key={screen.file} role="tabpanel" id={`screen-${screen.file}`} aria-labelledby={`tab-${screen.file}`}
           hidden={screen.file !== current.file} tabIndex={screen.file === current.file ? 0 : -1}>
           {screen.file === current.file && (
-            // A restrained, selection-driven fade inspired by React Bits Fade Content.
-            <motion.img className="app-shot" src={`assets/preview-${screen.file}.png`} width="1010" height="591"
-              alt={`YT Rust Downloader ${screen.name} screen`} initial={active && !reduce ? { opacity: 0.4 } : false}
-              animate={{ opacity: 1 }} transition={{ duration: 0.18 }} />
+            <motion.div className="preview-frame" initial={active !== 0 && !reduce ? { opacity: 0.55 } : false}
+              animate={{ opacity: 1 }} transition={{ duration: 0.16 }}>
+              <ScreenshotImage {...screen} priority={active === 0} />
+            </motion.div>
           )}
         </div>
       ))}
+      </div>
       <figcaption>
-        <span>{current.description}</span>
-        <a href={`assets/preview-${current.file}.png`} target="_blank" rel="noreferrer">View full size <ArrowUpRight aria-hidden="true" /></a>
+        <div className="preview-captions" aria-live="polite">
+          {screens.map((screen) => (
+            <span key={screen.file} aria-hidden={screen.file !== current.file}>
+              {screen.description}
+            </span>
+          ))}
+        </div>
+        <button ref={opener} type="button" className="preview-expand" aria-haspopup="dialog"
+          aria-controls="screenshot-viewer" onClick={() => {
+            dialog.current?.showModal();
+            setViewing(true);
+            closeButton.current?.focus({ preventScroll: true });
+          }}>
+          <ArrowsOut aria-hidden="true" /> Fullscreen
+        </button>
       </figcaption>
     </figure>
+    <dialog ref={dialog} id="screenshot-viewer" className="viewer" aria-labelledby="viewer-title"
+      onClose={() => {
+        setViewing(false);
+        setZoomed(false);
+        opener.current?.focus({ preventScroll: true });
+      }}
+      onKeyDown={(event) => {
+        if ((zoomed && event.target instanceof HTMLElement && event.target.matches(".viewer-stage"))
+          || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+        event.preventDefault();
+        selectInViewer(event.key === "ArrowLeft" ? -1 : 1);
+      }}>
+      <header className="viewer-toolbar">
+        <h2 id="viewer-title" aria-live="polite">{current.name}<span>{active + 1} / {screens.length}</span></h2>
+        <div className="viewer-actions">
+          <button type="button" aria-label="Previous screenshot" title="Previous screenshot"
+            onClick={() => selectInViewer(-1)}><CaretLeft aria-hidden="true" /></button>
+          <button type="button" aria-label="Next screenshot" title="Next screenshot"
+            onClick={() => selectInViewer(1)}><CaretRight aria-hidden="true" /></button>
+          <button type="button" aria-label="Actual size" title={zoomed ? "Fit to screen" : "Actual size"}
+            aria-pressed={zoomed} onClick={() => setZoomed(!zoomed)}>
+            {zoomed ? <MagnifyingGlassMinus aria-hidden="true" /> : <MagnifyingGlassPlus aria-hidden="true" />}
+          </button>
+          <button ref={closeButton} type="button" aria-label="Close screenshot viewer" title="Close screenshot viewer"
+            onClick={() => dialog.current?.close()}><X aria-hidden="true" /></button>
+        </div>
+      </header>
+      <div className={zoomed ? "viewer-stage zoomed" : "viewer-stage"} tabIndex={zoomed ? 0 : -1}
+        role="region" aria-label={zoomed ? "Screenshot at actual size. Scroll to pan." : "Screenshot"}
+        onClick={(event) => {
+          if (!zoomed && event.target === event.currentTarget) dialog.current?.close();
+        }}>
+        {viewing && <ScreenshotImage key={current.file} {...current} />}
+      </div>
+    </dialog>
+    </>
   );
 }
 
@@ -138,9 +223,9 @@ function PlaylistExample() {
         <p className="example-title">{["Initial download complete", "Playlist grew to 150 tracks", "Playlist refresh complete"][stage]}</p>
         <progress aria-label="Playlist progress" value={stage === 0 ? 100 : stage === 1 ? 100 : 150} max={stage === 0 ? 100 : 150} />
         <dl className="example-counts">
-          {stage > 0 && <div><dt>Already on disk</dt><dd>100</dd></div>}
-          {!!remaining && <div><dt>Left to download</dt><dd>{remaining}</dd></div>}
-          {!!saved && <div><dt>New files</dt><dd>{saved} newly saved</dd></div>}
+          <div><dt>Already on disk</dt><dd>{stage > 0 ? 100 : 0}</dd></div>
+          <div><dt>Left to download</dt><dd>{remaining}</dd></div>
+          <div><dt>New files</dt><dd>{saved} newly saved</dd></div>
         </dl>
       </div>
       <button className="button secondary" type="button" onClick={() => setStage((stage + 1) % 3)}>
