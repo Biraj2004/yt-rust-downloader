@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowDown } from "@phosphor-icons/react/dist/csr/ArrowDown";
 import { ArrowDownRight } from "@phosphor-icons/react/dist/csr/ArrowDownRight";
 import { ArrowUpRight } from "@phosphor-icons/react/dist/csr/ArrowUpRight";
@@ -23,12 +23,12 @@ const REPO = "https://github.com/Biraj2004/yt-rust-downloader";
 const GUIDE = REPO + "/blob/main/guide/USAGE.md";
 
 const screens = [
-  { name: "Music", icon: MusicNote, file: "music", description: "MP3 extraction with optional tags and artwork. Choose a folder and a naming preset." },
+  { name: "Music", icon: MusicNote, file: "music", description: "MP3 extraction with optional tags and square cover art. Choose a folder and a naming preset." },
   { name: "Video", icon: FilmStrip, file: "video", description: "Choose MKV or MP4, a resolution limit, and whether to embed captions." },
   { name: "Tools", icon: SlidersHorizontal, file: "tools", description: "See which binaries are active, recheck PATH, and update app-managed copies." },
   { name: "About", icon: Info, file: "about", description: "Find the release version, project links, and the people and tools behind the app." },
 ];
-const screenshotSize = { width: 1197, height: 688 };
+const screenshotSize = { width: 1488, height: 903 };
 
 function ScreenshotImage({ file, name, priority = false }: {
   file: string;
@@ -45,7 +45,7 @@ function ScreenshotImage({ file, name, priority = false }: {
 const matrix = [
   ["Output", "MP3 with VBR quality 0", "MKV or MP4"],
   ["Controls", "Title or title and artist", "720p, 1080p, 4K or best available"],
-  ["Metadata", "Optional tags and cover art", "Optional metadata and chapters, plus selectable captions"],
+  ["Metadata", "Optional tags and square cover art", "Optional tags, chapters, thumbnail, and captions"],
   ["Video codec", "—", "Stream copy or H.265 encode"],
   ["Save location", "Remembered Music folder", "Remembered Video folder"],
 ];
@@ -101,12 +101,53 @@ function ScreenshotPreview() {
   const [zoomed, setZoomed] = useState(false);
   const reduce = useReducedMotion();
   const tabs = useRef<Array<HTMLButtonElement | null>>([]);
+  const preview = useRef<HTMLElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const current = screens[active];
 
   const adjacent = (index: number, step: number) => (index + step + screens.length) % screens.length;
+
+  useEffect(() => {
+    const sections = [...document.querySelectorAll<HTMLElement>("[data-preview-screen]")];
+    const figure = preview.current;
+    const showcase = figure?.closest<HTMLElement>(".showcase");
+    const sizeObserver = new ResizeObserver(() => {
+      if (figure && showcase) {
+        showcase.style.setProperty("--gallery-height", `${figure.getBoundingClientRect().height}px`);
+      }
+    });
+    if (figure) sizeObserver.observe(figure);
+    let previous: HTMLElement | undefined;
+    let frame = 0;
+    function update() {
+      frame = 0;
+      if (dialog.current?.open) return;
+      const line = window.innerHeight * 0.62;
+      let section: HTMLElement | undefined;
+      for (const item of sections) {
+        if (item.getBoundingClientRect().top > line) break;
+        section = item;
+      }
+      if (section === previous) return;
+      previous = section;
+      const next = screens.findIndex((screen) => screen.file === section?.dataset.previewScreen);
+      setActive(next < 0 ? 0 : next);
+    }
+    function schedule() {
+      if (!frame) frame = window.requestAnimationFrame(update);
+    }
+    update();
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", schedule);
+    return () => {
+      sizeObserver.disconnect();
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", schedule);
+      window.cancelAnimationFrame(frame);
+    };
+  }, []);
 
   function moveTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let next: number;
@@ -129,7 +170,7 @@ function ScreenshotPreview() {
 
   return (
     <>
-    <figure className="preview">
+    <figure ref={preview} className="preview">
       <div className="preview-tabs" role="tablist" aria-label="Windows app screens">
         {screens.map(({ name, icon: Icon, file }, i) => (
           <button key={file} ref={(element) => { tabs.current[i] = element; }}
@@ -145,8 +186,8 @@ function ScreenshotPreview() {
         <div key={screen.file} role="tabpanel" id={`screen-${screen.file}`} aria-labelledby={`tab-${screen.file}`}
           hidden={screen.file !== current.file} tabIndex={screen.file === current.file ? 0 : -1}>
           {screen.file === current.file && (
-            <motion.div className="preview-frame" initial={active !== 0 && !reduce ? { opacity: 0.55 } : false}
-              animate={{ opacity: 1 }} transition={{ duration: 0.16 }}>
+            <motion.div className="preview-frame" initial={reduce ? false : { opacity: 0.72 }}
+              animate={{ opacity: 1 }} transition={{ duration: 0.12 }}>
               <ScreenshotImage {...screen} priority={active === 0} />
             </motion.div>
           )}
@@ -242,27 +283,16 @@ export default function App() {
       <a className="skip-link" href="#main">Skip to content</a>
       <Navigation />
       <main id="main">
-        <section className="shell hero" aria-labelledby="hero-title">
-          <div className="hero-copy">
+        <div className="shell showcase">
+          <section className="hero-copy" aria-labelledby="hero-title" data-preview-screen="music">
             <h1 id="hero-title">Save YouTube music and video on Windows.</h1>
             <p>Download a single link or refresh an entire playlist. Save MP3, MKV, or MP4 to folders you choose.</p>
             <div className="actions"><ReleaseLink /><a className="button ghost" href="#features">Explore features <ArrowDown aria-hidden="true" /></a></div>
             <p className="platform">Portable EXE · Windows 10 and 11 x64 · MIT licensed</p>
-          </div>
-          <ScreenshotPreview />
-        </section>
-
-        <section className="shell metrics" aria-label="Release details">
-          <dl>
-            <div><dt>4.27 MiB</dt><dd>Portable app size</dd></div>
-            <div><dt>30.8 MiB</dt><dd>Idle private memory</dd></div>
-            <div><dt>3 formats</dt><dd>MP3, MKV and MP4</dd></div>
-            <div><dt>Up to 4K</dt><dd>Video resolution preset</dd></div>
-          </dl>
-          <p>Measured on one Windows 10 x64 PC with v1.0.3, 12 seconds after launch with no active download. Executable size excludes external tools.</p>
-        </section>
-
-        <section id="features" className="shell section">
+          </section>
+          <div className="showcase-gallery"><ScreenshotPreview /></div>
+          <div className="showcase-sections">
+        <section id="features" className="section" data-preview-screen="video">
           <h2>Choose what to save.</h2>
           <p className="section-intro">Both modes support single links and playlists. Music and Video remember their own folders.</p>
           <table className="matrix">
@@ -271,7 +301,7 @@ export default function App() {
           </table>
         </section>
 
-        <section id="workflow" className="shell section split">
+        <section id="workflow" className="section" data-preview-screen="music">
           <div>
             <h2>Pick up where you left off.</h2>
             <p className="section-intro">Run a playlist again and the app checks the existing files by YouTube ID. If a 100-track playlist grows to 150, it can keep the 100 you saved and fetch the 50 additions.</p>
@@ -280,7 +310,7 @@ export default function App() {
           <PlaylistExample />
         </section>
 
-        <section id="setup" className="shell section split">
+        <section id="setup" className="section" data-preview-screen="tools">
           <div>
             <h2>Get the Windows app.</h2>
             <ol className="steps">
@@ -299,6 +329,18 @@ export default function App() {
             </dl>
             <a href={REPO + "/blob/main/guide/HANDOFF.md"}>Architecture and diagram <ArrowUpRight aria-hidden="true" /></a>
           </aside>
+        </section>
+          </div>
+        </div>
+
+        <section className="shell metrics" aria-label="Release details">
+          <dl>
+            <div><dt>4.27 MiB</dt><dd>Portable app size</dd></div>
+            <div><dt>30.8 MiB</dt><dd>Idle private memory</dd></div>
+            <div><dt>3 formats</dt><dd>MP3, MKV and MP4</dd></div>
+            <div><dt>Up to 4K</dt><dd>Video resolution preset</dd></div>
+          </dl>
+          <p>Measured on one Windows 10 x64 PC with v1.0.3, 12 seconds after launch with no active download. Executable size excludes external tools.</p>
         </section>
 
         <section className="shell section" id="credits">
