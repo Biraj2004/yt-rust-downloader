@@ -45,4 +45,6 @@ $env:LOCALAPPDATA = Join-Path (Get-Location) '.local/managed-test'
 cargo test --locked installs_and_rechecks_managed_packages -- --ignored --nocapture
 ```
 
+For the one-click PATH release check, start the portable EXE in a fresh Windows account on a machine without downloader tools. Confirm that `where.exe yt-dlp`, `where.exe ffmpeg`, and `where.exe ffprobe` find nothing before setup. Click **Tools → Set up and add to Windows PATH** once. Check that User PATH gained two folders, then open Command Prompt from Start and run the same three lookups and their version commands. FFmpeg and FFprobe should resolve to the same folder.
+
 For site verification, build and preview from `site/` using [BUILD.md](BUILD.md). Test 390×844 phone, 768×1024 tablet portrait, 1024×768 tablet landscape, and 1440×900 desktop. Keep the four native WebP screenshots at the same dimensions and update the declared image size and preview ratio together when recapturing them. Hide local directory names in the Tools screenshot.

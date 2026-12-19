@@ -15,22 +15,23 @@ cargo run --locked
 pwsh -File packaging/package.ps1 -Portable
 ```
 
-This writes a versioned Windows x64 EXE, SHA-256 checksum, and dependency license notice under the root `executables/` folder. The executable starts directly from any writable or read-only location. Downloaded tools and preferences use Windows Local AppData. The portable EXE is unsigned. For subsequent updates, increment the patch version in `Cargo.toml` and regenerate `Cargo.lock` before building.
+This writes a versioned Windows x64 EXE, SHA-256 checksum, and dependency license notice under the root `executables/` folder. The executable starts directly from any writable or read-only location. Downloaded tools and preferences use Windows Local AppData. The portable EXE is unsigned. Local packages use the version in `Cargo.toml`.
 
 The optional per-user Inno Setup package is built by running the script without `-Portable`. Set `-Compiler C:\path\to\ISCC.exe` if the compiler is outside standard install folders. Setup files go to `dist/`.
 
-## Release checklist
+## Automated releases
 
-1. Run the automated checks and the native smoke tests in [HANDOFF.md](HANDOFF.md).
-2. Verify the portable EXE on a clean Windows x64 test profile and a system with engines on PATH.
-3. Attach the portable executable, SHA-256 and dependency notice to the matching GitHub Release. The manually run Windows workflow produces a portable artifact.
-4. Enable GitHub Pages with GitHub Actions as the source and run **Publish website**. Its deploy artifact comes from `docs/`.
+Push native changes under `src/` or `packaging/`, or changes to `Cargo.toml`, `Cargo.lock`, or `build.rs`, to `main`. The **Release Windows app** workflow uses the Cargo version for the first release and increments the patch from the latest stable tag for subsequent releases. A higher version explicitly set in Cargo becomes the minimum. Markdown-only and website-only pushes do not start this workflow.
 
-The SVG is the icon source. Update the matching vector geometry in `packaging/generate-icon.ps1` when the mark changes. Run it to generate the PNG and multiresolution ICO. The Windows shell uses the ICO and the running interface uses the PNG.
+The workflow checks formatting, runs Clippy and tests, then builds the installer and portable EXE. It uses native commit summaries for the release notes and uploads both executables, their SHA-256 files, and the dependency license notice to a draft. It publishes the draft once it verifies the assets. When the resolved version differs from the source commit, the release tag points to a version-only commit so its source archive and built app agree. The workflow does not write a version bump to `main`.
+
+To verify packaging without publishing, manually run **Release Windows app** on `main` and leave **Publish the verified build to GitHub Releases** off. The packaged files will be available in the run's artifacts. Use the [native smoke checks](HANDOFF.md) for interactive Windows verification.
+
+The SVG is the icon source. Update the matching vector geometry in `packaging/generate-icon.ps1` when the mark changes. Run it to generate the PNG and multiresolution ICO for the website, Windows shell, and running app. The in-app mark and window title bar use the PNG. The taskbar, Explorer, Start, and desktop shortcuts use the executable’s embedded ICO. If an existing taskbar pin still opens an older copy after upgrading, unpin that shortcut and pin the updated app.
 
 ## GitHub Pages website
 
-The React source is in `site/`. The build writes HTML and bundles to `docs/`, alongside the shared app icon and screenshots. Use Node.js 22 or later.
+The React source is in `site/`. The build writes HTML and bundles to `docs/`, alongside the shared app icon and screenshots. Use Node.js 22 or later. **Publish website** deploys `docs/` independently through GitHub Pages.
 
 ```powershell
 npm --prefix site ci
@@ -39,4 +40,4 @@ npm --prefix site run build
 npm --prefix site run preview
 ```
 
-Test the production preview at mobile, tablet portrait, tablet landscape, and desktop widths. Switch screenshot tabs with touch and keyboard and check that the gallery and sections below it keep their positions. In fullscreen, check fit, actual-size panning, navigation, and close via the toolbar, Escape, and the area around the screenshot. Closing should return focus to the fullscreen button and preserve scroll position. Open the site from the repository subpath to check asset URLs.
+Test the production preview at mobile, tablet portrait, tablet landscape, and desktop widths. Switch screenshot tabs with touch and keyboard and check that the gallery and sections below it keep their positions. Scroll through Features, Workflow, and Setup and check that the sticky preview follows the section. Check that short viewports keep the gallery inline. In fullscreen, check fit, actual-size panning, navigation, and close via the toolbar, Escape, and the area around the screenshot. Closing should return focus to the fullscreen button and preserve scroll position. Open the site from the repository subpath to check asset URLs.

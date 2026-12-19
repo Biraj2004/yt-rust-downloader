@@ -1,0 +1,92 @@
+name: Release Windows app
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - 'src/**'
+      - 'packaging/**'
+      - '!**/*.md'
+      - '!**/*.Md'
+      - '!**/*.mD'
+      - '!**/*.MD'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified build to GitHub Releases
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-release
+  queue: max
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    timeout-minutes: 35
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+    env:
+      CARGO_TERM_COLOR: always
+      RELEASE_DIR: ${{ github.workspace }}/target/native-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Plan patch release
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./.github/scripts/release.ps1 -Phase Prepare -OutputDirectory $env:RELEASE_DIR
+      - name: Check Rust and build Windows app
+        if: steps.plan.outputs.release == 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup default stable-x86_64-pc-windows-msvc
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --release --locked
+      - name: Verify and collect Windows assets
+        if: steps.plan.outputs.release == 'true'
+        run: ./.github/scripts/release.ps1 -Phase Package -OutputDirectory $env:RELEASE_DIR
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.release == 'true'
+        with:
+          name: windows-release-${{ steps.plan.outputs.version }}
+          path: ${{ env.RELEASE_DIR }}
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: needs.build.outputs.release == 'true' && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      RELEASE_DIR: ${{ github.workspace }}/target/native-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release-${{ needs.build.outputs.version }}
+          path: ${{ env.RELEASE_DIR }}
+      - name: Upload and publish the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./.github/scripts/release.ps1 -Phase Publish -OutputDirectory $env:RELEASE_DIR
