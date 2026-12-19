@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{borrow::Cow, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -101,6 +101,16 @@ pub struct Request {
 }
 
 impl Request {
+    pub fn source_url(&self) -> Cow<'_, str> {
+        let url = self.source.url.as_str();
+        if self.media == Media::Video
+            && let Some(path) = url.strip_prefix("https://music.youtube.com/")
+        {
+            return Cow::Owned(format!("https://www.youtube.com/{path}"));
+        }
+        Cow::Borrowed(url)
+    }
+
     pub fn extension(&self) -> &'static str {
         match self.media {
             Media::Music => "mp3",

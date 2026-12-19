@@ -40,7 +40,7 @@ fn media_file(ffmpeg: &Path, path: &Path) {
     );
 }
 
-fn entry(id: &str, file: &str) -> Value {
+fn entry(id: &str, file: &str, thumbnail: &str) -> Value {
     json!({
         "_type": "video",
         "id": id,
@@ -50,6 +50,7 @@ fn entry(id: &str, file: &str) -> Value {
         "extractor": "youtube",
         "extractor_key": "Youtube",
         "webpage_url": format!("https://www.youtube.com/watch?v={id}"),
+        "thumbnails": [{"url": thumbnail, "width": 320, "height": 180}],
         "formats": [{
             "url": file,
             "format_id": "18",
@@ -69,7 +70,7 @@ fn check_file(probe: &Path, file: &Path, expected: &str) {
             "-v",
             "error",
             "-show_entries",
-            "stream=codec_name:format_tags=title,artist:chapter_tags=title",
+            "stream=codec_name,width,height:stream_disposition=attached_pic:format_tags=title,artist:chapter_tags=title",
             "-of",
             "json",
         ])
@@ -86,6 +87,20 @@ fn check_file(probe: &Path, file: &Path, expected: &str) {
     if expected != "mp3" {
         assert!(output.contains("Test Chapter"), "{output}");
     }
+    let info: Value = serde_json::from_str(&output).unwrap();
+    let covers: Vec<_> = info["streams"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|stream| stream["disposition"]["attached_pic"] == 1)
+        .collect();
+    assert_eq!(covers.len(), 1, "{output}");
+    assert_eq!(covers[0]["codec_name"], "mjpeg");
+    assert_eq!(
+        covers[0]["width"],
+        if expected == "mp3" { 180 } else { 320 }
+    );
+    assert_eq!(covers[0]["height"], 180);
 }
 
 #[test]
@@ -102,7 +117,31 @@ fn engines_encode_and_refresh_playlist() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let source = root.join("test-source.mp4");
-    media_file(&tools.get(Kind::Ffmpeg).unwrap().path, &source);
+    let ffmpeg = &tools.get(Kind::Ffmpeg).unwrap().path;
+    media_file(ffmpeg, &source);
+    let thumbnail = root.join("artwork.jpg");
+    let result = hidden(ffmpeg)
+        .args([
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=purple:s=320x180",
+            "-frames:v",
+            "1",
+            "-threads",
+            "1",
+        ])
+        .arg(&thumbnail)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let thumbnail_url = url::Url::from_file_path(thumbnail).unwrap().to_string();
     let file_url = url::Url::from_file_path(source).unwrap().to_string();
     let playlist = root.join("playlist.json");
     let run_fixture = |media, video: Video, dest: &Path, entries: Vec<Value>, shape| {
@@ -148,8 +187,8 @@ fn engines_encode_and_refresh_playlist() {
     };
 
     let dest = storage::create_playlist_folder(root, "Fixture Playlist", "PLFixture").unwrap();
-    let one = entry("Fixture0001", &file_url);
-    let two = entry("Fixture0002", &file_url);
+    let one = entry("Fixture0001", &file_url, &thumbnail_url);
+    let two = entry("Fixture0002", &file_url, &thumbnail_url);
     for media in [Media::Music, Media::Video] {
         let first = run_fixture(media, Video::default(), root, vec![one.clone()], false);
         assert_eq!(first.added, 1);

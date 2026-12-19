@@ -123,7 +123,12 @@ impl Video {
             .arg(self.selector())
             .args(["--merge-output-format", remux]);
         if self.metadata {
-            command.args(["--embed-chapters", "--embed-thumbnail"]);
+            command.args([
+                "--embed-chapters",
+                "--embed-thumbnail",
+                "--convert-thumbnails",
+                "jpg",
+            ]);
         }
 
         if self.container == Container::Mp4 && self.codec == Codec::Auto {

@@ -154,6 +154,10 @@ fn fetch(url: &str, output: &Path, max: u64, cancel: &AtomicBool) -> io::Result<
         "=https",
         "--connect-timeout",
         "12",
+        "--speed-limit",
+        "1024",
+        "--speed-time",
+        "30",
         "--max-time",
         "285",
         "--user-agent",
@@ -188,7 +192,7 @@ struct Asset {
 
 fn github_asset(
     repo: &str,
-    name: &str,
+    asset_name: impl FnOnce(&str) -> String,
     scratch: &Path,
     cancel: &AtomicBool,
 ) -> io::Result<(String, String)> {
@@ -210,6 +214,7 @@ fn github_asset(
             "The publisher returned an unexpected release tag.",
         ));
     }
+    let name = asset_name(&release.tag_name);
     let digest = release
         .assets
         .into_iter()
@@ -318,12 +323,29 @@ pub fn update(package: Package, cancel: &AtomicBool) -> io::Result<String> {
     fs::create_dir_all(&directory)?;
     let _lock = crate::storage::lock_directory(&directory)?;
     let scratch = tempfile::tempdir_in(&directory)?;
-    let (url, digest) = match package {
-        Package::Ytdlp => github_asset("yt-dlp/yt-dlp", "yt-dlp.exe", scratch.path(), cancel)?,
-        Package::Ffmpeg => ffmpeg_asset(scratch.path(), cancel)?,
+    let (url, mut digest) = match package {
+        Package::Ytdlp => github_asset(
+            "yt-dlp/yt-dlp",
+            |_| "yt-dlp.exe".into(),
+            scratch.path(),
+            cancel,
+        )?,
+        Package::Ffmpeg => github_asset(
+            "GyanD/codexffmpeg",
+            |tag| format!("ffmpeg-{tag}-essentials_build.zip"),
+            scratch.path(),
+            cancel,
+        )
+        .or_else(|error| {
+            if cancel.load(Ordering::Relaxed) {
+                Err(error)
+            } else {
+                ffmpeg_asset(scratch.path(), cancel)
+            }
+        })?,
         Package::Deno => github_asset(
             "denoland/deno",
-            "deno-x86_64-pc-windows-msvc.zip",
+            |_| "deno-x86_64-pc-windows-msvc.zip".into(),
             scratch.path(),
             cancel,
         )?,
@@ -346,7 +368,18 @@ pub fn update(package: Package, cancel: &AtomicBool) -> io::Result<String> {
     }
 
     let input = scratch.path().join("asset");
-    fetch(&url, &input, 220 * 1024 * 1024, cancel)?;
+    let max_archive_size = 220 * 1024 * 1024;
+    if let Err(error) = fetch(&url, &input, max_archive_size, cancel) {
+        if package != Package::Ffmpeg
+            || !url.starts_with("https://github.com/")
+            || cancel.load(Ordering::Relaxed)
+        {
+            return Err(error);
+        }
+        let (fallback, fallback_digest) = ffmpeg_asset(scratch.path(), cancel)?;
+        fetch(&fallback, &input, max_archive_size, cancel)?;
+        digest = fallback_digest;
+    }
     verify_digest(&input, &digest, scratch.path(), cancel)?;
     let stage = tempfile::Builder::new()
         .prefix("engine-")

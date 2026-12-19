@@ -10,11 +10,13 @@ Select **Music** or **Video** in the sidebar. Pick **Single** or **Playlist**, p
 
 | Mode | Choices |
 | --- | --- |
-| **Music** | Always extracts **best MP3 quality (`--audio-quality 0` / VBR 0)**; choose `Title – Artist` or `Title only` naming; **Embed metadata** (tags & cover art, **checked by default**) |
+| **Music** | Always extracts **best MP3 quality (`--audio-quality 0` / VBR 0)**. Choose `Title – Artist` or `Title only` naming. **Embed tags and square cover art** is on by default. |
 | **Video format** | **MKV** (broader codec compatibility) or **MP4** |
 | **Video resolution** | Up to 720p, 1080p, 4K, or best available |
 | **Video codec** | **Auto** (fast stream copy) or **H.265** (FFmpeg encode, takes longer) |
 | **Video options** | **Embed metadata** (title, chapters, thumbnail, **checked by default**); **Embed subtitles** (human-authored captions, **unchecked by default**) |
+
+Music embeds the artwork supplied by yt-dlp as a square JPEG front cover. When yt-dlp only returns a rectangular thumbnail, the app crops the center. Video uses the standard YouTube thumbnail and preserves its framing. Artwork is omitted when the source provides none.
 
 Press **Enter** inside the link field or click the primary **Download** button to begin. A watch link containing both a video and a playlist ID downloads the video in **Single** mode and the playlist in **Playlist** mode.
 
@@ -30,7 +32,9 @@ Press **Enter** inside the link field or click the primary **Download** button t
 The app checks Windows machine and user PATH at startup, on **Recheck PATH**, and before downloads.
 
 - **Set up missing tools**: Downloads SHA-256 verified Windows x64 builds of `yt-dlp`, `FFmpeg` + `FFprobe`, and `Deno` over HTTPS into `%LOCALAPPDATA%\YT Rust Downloader\engines`.
+- **Set up and add to Windows PATH** installs missing tools and adds the yt-dlp and FFmpeg/FFprobe folders to your Windows User PATH in one click. If the tools are ready, select **Add to Windows PATH**. Open a new terminal and run `where.exe yt-dlp`, `where.exe ffmpeg`, and `where.exe ffprobe` to see which copies it uses. System PATH takes precedence when it already contains another version.
 - **Check for update** refreshes an app-managed copy from its publisher. Update system-managed tools with their original installer or package manager, then select **Recheck PATH**.
+- Updating an app-managed copy refreshes its registered User PATH folder. Deno remains available to the app through its own settings. To remove a registration, remove the corresponding folder from your Windows User PATH.
 - **Locate…** / **Use Windows PATH**: Point any binary to a custom `.exe` or restore automatic PATH discovery. Right-click any detected path to copy it.
 
 ## Security & privacy

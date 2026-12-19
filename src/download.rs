@@ -198,7 +198,12 @@ fn download_command(request: &Request, tools: &Tools, dest: &Path, archive: &Pat
                 "0",
             ]);
             if request.metadata {
-                cmd.arg("--embed-thumbnail");
+                cmd.args([
+                    "--embed-thumbnail",
+                    "--postprocessor-args",
+                    // The MP3 cover is the only video stream here. FFmpeg copies the audio.
+                    r#"EmbedThumbnail+ffmpeg_o:-c:v mjpeg -q:v 2 -vf "crop='min(iw,ih)':'min(iw,ih)',setsar=1""#,
+                ]);
             }
         }
         Media::Video => request.video.configure(&mut cmd),
@@ -232,7 +237,7 @@ fn execute(
             "%(playlist_title)j",
             "--",
         ])
-        .arg(&request.source.url);
+        .arg(request.source_url().as_ref());
         let title = Mutex::new(None);
         run(&mut cmd, cancel, |line, stderr| {
             if stderr {
@@ -260,7 +265,7 @@ fn execute(
     }
     ctx.request_repaint();
     let mut cmd = download_command(request, tools, &directory, archive.path());
-    cmd.arg("--").arg(&request.source.url);
+    cmd.arg("--").arg(request.source_url().as_ref());
     let result = run(&mut cmd, cancel, |line, _| update(line, state, ctx));
     // Remove the scratch directory only when empty so interrupted streams remain resumable.
     let _ = fs::remove_dir(directory.join(".yt-rust-work"));
@@ -500,6 +505,11 @@ mod tests {
         let args_on: Vec<_> = cmd_on.get_args().map(|a| a.to_string_lossy()).collect();
         assert!(args_on.contains(&"--embed-metadata".into()));
         assert!(args_on.contains(&"--embed-thumbnail".into()));
+        assert!(
+            args_on
+                .iter()
+                .any(|arg| arg.starts_with("EmbedThumbnail+ffmpeg_o:"))
+        );
         assert!(args_on.windows(2).any(|w| w == ["--audio-quality", "0"]));
 
         let without_meta = Request {
@@ -510,6 +520,27 @@ mod tests {
         let args_off: Vec<_> = cmd_off.get_args().map(|a| a.to_string_lossy()).collect();
         assert!(!args_off.contains(&"--embed-metadata".into()));
         assert!(!args_off.contains(&"--embed-thumbnail".into()));
+        assert!(
+            !args_off
+                .iter()
+                .any(|arg| arg.starts_with("EmbedThumbnail+ffmpeg_o:"))
+        );
+        let video = Request {
+            media: Media::Video,
+            metadata: true,
+            ..without_meta
+        };
+        let video_cmd = download_command(&video, &tools, dest, archive);
+        let video_args: Vec<_> = video_cmd
+            .get_args()
+            .map(|arg| arg.to_string_lossy())
+            .collect();
+        assert!(
+            video_args
+                .windows(2)
+                .any(|pair| pair == ["--convert-thumbnails", "jpg"])
+        );
+        assert!(!video_args.iter().any(|arg| arg.contains("crop=")));
     }
 
     #[test]

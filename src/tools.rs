@@ -213,7 +213,7 @@ fn locations() -> Vec<(&'static str, PathBuf)> {
     locations
 }
 
-fn configured_path() -> impl Iterator<Item = PathBuf> {
+pub(crate) fn configured_path() -> impl Iterator<Item = PathBuf> {
     use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr};
     use windows_sys::Win32::System::Registry::{
         HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RegGetValueW,
@@ -434,6 +434,31 @@ fn find(
 }
 
 impl Tools {
+    pub fn command_line_dirs(&self) -> std::io::Result<[PathBuf; 2]> {
+        use std::io::{Error, ErrorKind};
+
+        let folder = |kind: Kind| {
+            self.get(kind)
+                .and_then(|tool| tool.path.parent())
+                .filter(|path| path.is_absolute())
+                .ok_or_else(|| {
+                    Error::new(
+                        ErrorKind::NotFound,
+                        format!("Set up {} first.", kind.name()),
+                    )
+                })
+        };
+        let ytdlp = folder(Kind::Ytdlp)?;
+        let ffmpeg = folder(Kind::Ffmpeg)?;
+        if !crate::user_path::same_dir(ffmpeg, folder(Kind::Ffprobe)?) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "FFmpeg and FFprobe must share a folder to add them together. Use the managed FFmpeg copy or locate a matching pair.",
+            ));
+        }
+        Ok([ytdlp.to_owned(), ffmpeg.to_owned()])
+    }
+
     pub fn detect(settings: &Overrides) -> Self {
         let path = path_dirs();
         let configured: Vec<_> = configured_path().collect();

@@ -23,6 +23,7 @@ use crate::{
     settings::Settings,
     storage::{self, FolderStats},
     tools::{Kind, Tools},
+    user_path,
     video::{Codec, Container, Quality},
 };
 
@@ -189,25 +190,71 @@ impl App {
         self.scan = Some(rx);
     }
 
-    fn update_packages(&mut self, ctx: &Context, packages: Vec<Package>) {
+    fn update_packages(&mut self, ctx: &Context, packages: Vec<Package>, register_path: bool) {
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = Arc::clone(&cancel);
         let ctx = ctx.clone();
-        let label = match packages.as_slice() {
-            [package] => format!("Setting up {}…", package.label()),
+        let label = match (register_path, packages.as_slice()) {
+            (true, []) => "Checking Windows PATH…".to_owned(),
+            (true, _) => "Setting up tools and Windows PATH…".to_owned(),
+            (false, [package]) => format!("Setting up {}…", package.label()),
             _ => "Setting up download tools…".to_owned(),
         };
+        let mut settings = self.settings.tools.clone();
         self.tools_message.clear();
         thread::spawn(move || {
             let mut complete = Vec::new();
             let mut result = Ok("Download tools are ready.".to_owned());
             for package in packages {
+                let kind = match package {
+                    Package::Ytdlp => Some(Kind::Ytdlp),
+                    Package::Ffmpeg => Some(Kind::Ffmpeg),
+                    Package::Deno => None,
+                };
+                let installed_dir = || {
+                    kind.and_then(managed::executable)
+                        .and_then(|path| path.parent().map(Path::to_owned))
+                };
+                let before = installed_dir();
                 result = managed::update(package, &worker_cancel);
                 if result.is_err() {
                     break;
                 }
                 complete.push(package);
+                settings.prefer_managed(package);
+                if let (Some(before), Some(after)) = (before, installed_dir())
+                    && !user_path::same_dir(&before, &after)
+                    && let Err(error) = user_path::apply(&[], &[after])
+                {
+                    result = Err(std::io::Error::other(format!(
+                        "{} updated in the app. Windows PATH could not be refreshed: {error}. Use Add to Windows PATH to retry.",
+                        package.label()
+                    )));
+                    break;
+                }
+            }
+            if register_path && !worker_cancel.load(Ordering::Relaxed) {
+                let path_result = Tools::detect(&settings)
+                    .command_line_dirs()
+                    .and_then(|dirs| user_path::apply(&dirs, &[]))
+                    .map(|changed| {
+                        if changed {
+                            "Windows User PATH updated. Open a new terminal to use these tools."
+                        } else {
+                            "The tool folders are already on Windows PATH. Use a new terminal to check."
+                        }.to_owned()
+                    })
+                    .map_err(|error| std::io::Error::other(format!("Could not add tool folders to Windows PATH: {error}")));
+                result = match (result, path_result) {
+                    (Ok(_), paths) => paths,
+                    (Err(error), Ok(message)) => Err(std::io::Error::other(format!(
+                        "{message} Tool setup also reported: {error}"
+                    ))),
+                    (Err(error), Err(path_error)) => {
+                        Err(std::io::Error::other(format!("{error} {path_error}")))
+                    }
+                };
             }
             let _ = tx.send((complete, result));
             ctx.request_repaint();
@@ -777,7 +824,7 @@ impl App {
                 ui.label("Metadata");
                 ui.checkbox(
                     &mut self.settings.music_metadata,
-                    "Embed tags and cover art",
+                    "Embed tags and square cover art",
                 )
                 .action()
                 .on_hover_text("Include available title, artist, album and cover artwork.");
@@ -1099,7 +1146,7 @@ impl App {
                 if available && !missing.is_empty() {
                     if icon_button(ui, "Set up missing tools", Icon::Download, true, true).clicked()
                     {
-                        self.update_packages(ctx, missing);
+                        self.update_packages(ctx, missing.clone(), false);
                     }
                 } else if self.scan.is_none() && self.tools.ready() {
                     pill(
@@ -1128,6 +1175,21 @@ impl App {
             },
         );
 
+        ui.add_space(7.0);
+        ui.horizontal_wrapped(|ui| {
+            let ready = self.tools.ready();
+            let label = if ready {
+                "Add to Windows PATH"
+            } else {
+                "Set up and add to Windows PATH"
+            };
+            if icon_button(ui, label, Icon::Tools, available, false)
+                .on_hover_text("Make yt-dlp and FFmpeg + FFprobe available to new terminals for this Windows user.")
+                .clicked()
+            {
+                self.update_packages(ctx, if ready { Vec::new() } else { missing }, true);
+            }
+        });
         ui.add_space(12.0);
         for package in Package::ALL {
             surface(ui, |ui| self.tool_package(ui, ctx, package, available));
@@ -1162,7 +1224,7 @@ impl App {
                     )
                     .clicked()
                 {
-                    self.update_packages(ctx, vec![package]);
+                    self.update_packages(ctx, vec![package], false);
                 }
                 if self.settings.tools.has_override(package)
                     && icon_button(ui, "Use Windows PATH", Icon::Tools, enabled, false).clicked()
@@ -1365,6 +1427,9 @@ impl eframe::App for App {
 mod tests {
     use super::*;
     use std::sync::Mutex;
+
+    #[path = "path_smoke.rs"]
+    mod path_smoke;
 
     fn dummy_app(ctx: &Context) -> App {
         ctx.set_style(style(ctx));
