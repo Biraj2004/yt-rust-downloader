@@ -145,6 +145,9 @@ fn engines_encode_and_refresh_playlist() {
     let file_url = url::Url::from_file_path(source).unwrap().to_string();
     let playlist = root.join("playlist.json");
     let run_fixture = |media, naming, video: Video, dest: &Path, entries: Vec<Value>, shape| {
+        // Match the canonical Windows destination used by the download worker.
+        let canonical = fs::canonicalize(dest).unwrap();
+        let dest = canonical.as_path();
         let contents = if shape {
             json!({"_type": "playlist", "id": "PLFixture", "title": "Fixture Playlist", "extractor": "youtube:tab", "extractor_key": "YoutubeTab", "entries": entries})
         } else {
@@ -171,13 +174,12 @@ fn engines_encode_and_refresh_playlist() {
             "--load-info-json",
         ])
         .arg(&playlist);
-        let index = Mutex::new(storage::ArchiveIndex::load(dest));
+        let index = Mutex::new(storage::ArchiveIndex::load(dest).unwrap());
         let progress = Mutex::new(Progress::default());
         let ctx = Context::default();
         let lines = Mutex::new(Vec::new());
         let result = run(&mut cmd, &AtomicBool::new(false), |line, _| {
-            record_saved_line(line, &index);
-            update(line, &progress, &ctx);
+            process_line(line, dest, &index, &progress, &ctx);
             lines.lock().unwrap().push(line.to_owned());
         });
         assert!(
@@ -191,6 +193,44 @@ fn engines_encode_and_refresh_playlist() {
     let dest = storage::create_playlist_folder(root, "Fixture Playlist", "PLFixture").unwrap();
     let one = entry("Fixture0001", &file_url, &thumbnail_url);
     let two = entry("Fixture0002", &file_url, &thumbnail_url);
+    let collisions = tempfile::tempdir_in(root).unwrap();
+    let mut same_title = two.clone();
+    same_title["title"] = one["title"].clone();
+    let collision_run = run_fixture(
+        Media::Music,
+        Naming::Title,
+        Video::default(),
+        collisions.path(),
+        vec![one.clone(), same_title.clone()],
+        true,
+    );
+    assert_eq!((collision_run.added, collision_run.failed), (2, 0));
+    assert!(collisions.path().join("Fixture Fixture0001.mp3").is_file());
+    assert!(
+        collisions
+            .path()
+            .join("Fixture Fixture0001 (2).mp3")
+            .is_file()
+    );
+    let collision_refresh = run_fixture(
+        Media::Music,
+        Naming::Title,
+        Video::default(),
+        collisions.path(),
+        vec![one.clone(), same_title],
+        true,
+    );
+    assert_eq!((collision_refresh.added, collision_refresh.skipped), (0, 2));
+    fs::remove_file(collisions.path().join("Fixture Fixture0001.mp3")).unwrap();
+    let deleted_refresh = run_fixture(
+        Media::Music,
+        Naming::Title,
+        Video::default(),
+        collisions.path(),
+        vec![one.clone()],
+        true,
+    );
+    assert_eq!(deleted_refresh.added, 1);
     for media in [Media::Music, Media::Video] {
         let first = run_fixture(
             media,

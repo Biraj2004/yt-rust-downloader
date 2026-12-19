@@ -11,8 +11,8 @@ Both Windows x64 release files run the same application, and both store your set
 
 The app checks [GitHub Releases](https://github.com/Biraj2004/yt-rust-downloader/releases) at startup (and on demand via **About → Check for updates**). When a newer version is available:
 
-- **Installed app**: Click **Install update** to download and SHA-256 verify the latest installer, replace the previous version cleanly in place, keep all saved preferences, and relaunch.
-- **Portable EXE**: Click **Update portable EXE** to download and SHA-256 verify the latest executable, remove the previous version automatically on launch, and keep all saved preferences.
+- **Installed app**: Click **Install update** to download and verify the installer. The app closes and launches setup to update the installed copy. Your settings remain in Local AppData.
+- **Portable EXE**: Click **Update portable EXE** in About or **Update EXE** on the banner. The app verifies and launches the new executable, then attempts to remove the previous copy. The app folder must be writable. If it is not, download the release manually or use the installer.
 
 ## First run
 
@@ -32,14 +32,18 @@ Select **Music** or **Video** in the sidebar. Pick **Single** or **Playlist**, p
 
 Music embeds the artwork supplied by yt-dlp as a square JPEG front cover. When yt-dlp only returns a rectangular thumbnail, the app crops the center. Video uses the standard YouTube thumbnail and preserves its framing. Artwork is omitted when the source provides none.
 
+Saved media filenames contain the title and, for the music artist preset, the artist when available. Video IDs are omitted from filenames. If two different items have the same output name, the app keeps both by adding a number such as `Song (2).mp3`. Existing files are not overwritten.
+
 Press **Enter** inside the link field or click the primary **Download** button to begin. A watch link containing both a video and a playlist ID downloads the video in **Single** mode and the playlist in **Playlist** mode.
 
 ## Progress, playlists & folder sizes
 
 - **Single downloads** show real-time track percentage, transferred bytes (`MiB / MiB`), and speed, then report the exact saved count and total bytes saved (`1 file saved (5.2 MiB)`).
 - **Large playlists (e.g. 150+ songs)** display dual progress without clutter: the active item badge (`Item 51 / 150`), the current track progress bar, and a compact overall playlist progress bar underneath showing overall completion and items handled.
-- **Smart playlist refresh**: Rerunning a playlist in the same folder locates the existing playlist directory by its `[playlist_id]` suffix, rebuilds a temporary skip archive from non-empty matching files on disk, downloads only new or previously deleted items, and reports `"1 file already present"` / `"Already up to date"` without printing zero-count noise.
+- **Smart playlist refresh**: New playlist folders use the clean playlist title. If that name is already taken, the app adds a number such as `(2)`. It identifies the playlist using `.yt-rust-playlist`, even if you rename the folder. Older ID-suffixed folders are still recognized and receive a marker when reused. Before downloading, the app checks `.yt-rust-archive` against non-empty files on disk and builds a temporary skip archive. Deleted files can be downloaded again. Keep both marker files with the folder.
 - Click **Open folder** when finished to open Windows Explorer directly at the saved folder.
+- **Temporary files**: Successful playlist runs remove `.yt-rust-work`. Failed or cancelled runs retain partial files for resuming. The playlist and archive markers remain for future refreshes.
+- **Unreadable archive**: If `.yt-rust-archive` is damaged, the app stops before downloading. Restore it from a backup if possible. Removing it loses tracking for clean-named files and may cause duplicate downloads.
 
 ## Download tools
 

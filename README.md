@@ -24,9 +24,9 @@ Instead of bundling Chromium or WebView2, YT Rust Downloader renders natively wi
 
 | Mode | Output & Quality | Controls & Options |
 | --- | --- | --- |
-| **Music** | **Best MP3 quality (`VBR 0`)** | Single or playlist, `Title – Artist` or `Title only` naming, **Embed metadata** (tags + cover art, **on by default**) |
+| **Music** | **Best MP3 quality (`VBR 0`)** | Single or playlist, `Title – Artist` or `Title only` naming, **Embed metadata** (tags + square cover art, **on by default**) |
 | **Video** | **MKV** or **MP4** up to **4K** or **Best** | Single or playlist, `Auto` stream copy or `H.265` encode, **Embed metadata** (on by default), **Embed subtitles** (off by default) |
-| **Playlists** | Dual progress & smart refresh | Per-track progress (`MiB / MiB`, speed) + overall playlist bar (`Item N / Total`, `%`) for 150+ item lists; skips files already on disk |
+| **Playlists** | Dual progress & smart refresh | Per-track and overall progress; reuses the playlist folder and skips indexed files already on disk |
 | **Folders & Tools** | Live size & SHA-256 verification | Asynchronous folder file count & size readout, clean explorer launch, auto Windows PATH / managed `yt-dlp`, `FFmpeg`, `FFprobe`, `Deno` setup |
 
 See the [User guide](guide/USAGE.md), [Architecture & verification handoff](guide/HANDOFF.md), and [Dependency licenses](guide/THIRD_PARTY.md).
@@ -38,9 +38,11 @@ Download either Windows x64 build from [Releases](https://github.com/Biraj2004/y
 | Release file | What it does | Best for |
 | --- | --- | --- |
 | **`yt-rust-downloader-<version>-windows-x64-setup.exe`** (Installer) | Installs per-user into `%LOCALAPPDATA%\Programs\YT Rust Downloader` (no admin rights needed), creates a Start Menu shortcut (plus optional Desktop shortcut), registers in Windows **Installed apps** for clean uninstall, and upgrades in place. | **Recommended for long-term daily use** on your main PC |
-| **`yt-rust-downloader-<version>-windows-x64.exe`** (Portable / Direct EXE) | Runs directly when double-clicked from any folder without installing, writing shortcuts, or registering an uninstaller. Replace the `.exe` to update. | **Quick trials, USB/portable folders, or no-install setups** |
+| **`yt-rust-downloader-<version>-windows-x64.exe`** (Portable / Direct EXE) | Runs directly without installation, shortcuts, or an uninstaller. Use the in-app updater in a writable folder or replace the `.exe` manually. | **Quick trials, USB/portable folders, or no-install setups** |
 
-Both builds run the exact same app and store your preferences (`settings.json`) and any app-managed tools (`engines\`) under `%LOCALAPPDATA%\YT Rust Downloader`. The app also checks GitHub Releases for newer versions and lets you verify and install updates directly from the **About** page (or banner) without losing preferences or leaving old binaries behind. Each release also includes `.sha256` checksum files and `third-party-licenses.txt`.
+Both builds run the same app and store preferences (`settings.json`) and app-managed tools (`engines`) under `%LOCALAPPDATA%\YT Rust Downloader`. The app checks GitHub Releases at startup and offers updates from **About** or the update banner. It verifies the downloaded asset before launching setup or replacing the portable EXE. Portable updates require a writable app folder. Each release includes `.sha256` checksum files and `third-party-licenses.txt`.
+
+Music and Video remember separate save folders. Media filenames and new playlist folders omit IDs. The app stores the playlist identity in `.yt-rust-playlist` and tracks saved filenames in `.yt-rust-archive` so refreshed playlists can skip existing files.
 
 If any media engine is missing on first run, open **Tools** and click **Set up missing tools** to install SHA-256 verified builds into Local AppData. Systems with `yt-dlp`, `FFmpeg`, `FFprobe`, and `Deno` or `Node.js` on Windows PATH are detected automatically.
 

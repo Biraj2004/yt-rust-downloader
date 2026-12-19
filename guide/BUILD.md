@@ -27,6 +27,8 @@ The workflow checks formatting, runs Clippy and tests, then builds the installer
 
 To verify packaging without publishing, manually run **Release Windows app** on `main` and leave **Publish the verified build to GitHub Releases** off. The packaged files will be available in the run's artifacts. Use the [native smoke checks](HANDOFF.md) for interactive Windows verification.
 
+The release tag contains the resolved app version. The version in `Cargo.toml` on `main` may be older than the latest release because automatic patch increments are applied to the release build and tag. Download the matching portable or installer EXE and its checksum from [Releases](https://github.com/Biraj2004/yt-rust-downloader/releases/latest).
+
 The SVG is the icon source. Update the matching vector geometry in `packaging/generate-icon.ps1` when the mark changes. Run it to generate the PNG and multiresolution ICO for the website, Windows shell, and running app. The in-app mark and window title bar use the PNG. The taskbar, Explorer, Start, and desktop shortcuts use the executable’s embedded ICO. If an existing taskbar pin still opens an older copy after upgrading, unpin that shortcut and pin the updated app.
 
 ## GitHub Pages website

@@ -136,14 +136,14 @@ impl Drop for Download {
 
 fn output_template(media: Media, naming: Naming) -> &'static str {
     match (media, naming) {
-        (Media::Music, Naming::TitleArtist) => "%(title).100B%(artist& - {}|).65B.%(ext)s",
-        _ => "%(title).165B.%(ext)s",
+        (Media::Music, Naming::TitleArtist) => "%(title).100B%(artist& - {}|).65B [%(id)s].%(ext)s",
+        _ => "%(title).165B [%(id)s].%(ext)s",
     }
 }
 
 fn download_command(request: &Request, tools: &Tools, dest: &Path, archive: &Path) -> Command {
     let mut cmd = tools.downloader();
-    // Absolute output paths come through --paths; a title is always a single component.
+    // Stage by ID so equal titles cannot overwrite or impersonate one another.
     cmd.args([
         "--no-quiet",
         "--progress",
@@ -181,10 +181,11 @@ fn download_command(request: &Request, tools: &Tools, dest: &Path, archive: &Pat
     if request.metadata {
         cmd.arg("--embed-metadata");
     }
+    let work = dest.join(".yt-rust-work");
     cmd.arg("--paths")
-        .arg(dest)
+        .arg(&work)
         .arg("--paths")
-        .arg(format!("temp:{}", dest.join(".yt-rust-work").display()));
+        .arg(format!("temp:{}", work.display()));
     // A relative archive path could be interpreted relative to the download directory.
     cmd.arg("--download-archive").arg(archive);
     cmd.args(["--output", output_template(request.media, request.naming)]);
@@ -257,6 +258,10 @@ fn execute(
     let _folder_lock = (directory != root)
         .then(|| storage::lock_directory(&directory))
         .transpose()?;
+    if request.source.playlist {
+        // Existing ID-suffixed folders gain a marker without moving user files.
+        storage::mark_playlist(&directory, &request.source.id)?;
+    }
     let archive = storage::archive(&directory, request.extension())?;
     {
         let mut state = state.lock().unwrap();
@@ -264,14 +269,13 @@ fn execute(
         state.phase = "Checking source";
     }
     ctx.request_repaint();
-    let index = Mutex::new(storage::ArchiveIndex::load(&directory));
+    let index = Mutex::new(storage::ArchiveIndex::load(&directory)?);
     let mut cmd = download_command(request, tools, &directory, archive.path());
     cmd.arg("--").arg(request.source_url().as_ref());
     let result = run(&mut cmd, cancel, |line, _| {
-        record_saved_line(line, &index);
-        update(line, state, ctx);
+        process_line(line, &directory, &index, state, ctx);
     });
-    // Remove the scratch directory only when empty so interrupted streams remain resumable.
+    // Interrupted streams remain available for a later resume.
     let _ = fs::remove_dir(directory.join(".yt-rust-work"));
     result?;
     let state = state.lock().unwrap();
@@ -282,6 +286,13 @@ fn execute(
     }
     if state.added == 0 && state.skipped == 0 {
         return Err(io::Error::other("No downloadable media was found."));
+    }
+    if request.source.playlist && !cancel.load(Ordering::Relaxed) {
+        storage::clean_work_directory(&directory).map_err(|error| {
+            io::Error::other(format!(
+                "Downloads finished, but temporary files could not be removed: {error}"
+            ))
+        })?;
     }
     Ok(())
 }
@@ -322,11 +333,36 @@ fn parse_saved(rest: &str) -> (Option<String>, Option<String>) {
     }
 }
 
-fn record_saved_line(line: &str, index: &Mutex<storage::ArchiveIndex>) {
-    if let Some(rest) = line.strip_prefix("YR_SAVED ")
-        && let (Some(id), Some(path)) = parse_saved(rest.trim())
-    {
-        let _ = index.lock().unwrap().record(&id, Path::new(&path));
+fn process_line(
+    line: &str,
+    destination: &Path,
+    index: &Mutex<storage::ArchiveIndex>,
+    progress: &Mutex<Progress>,
+    ctx: &Context,
+) {
+    if let Some(rest) = line.strip_prefix("YR_SAVED ") {
+        let result = match parse_saved(rest.trim()) {
+            (Some(id), Some(path)) => storage::publish_staged(
+                destination,
+                Path::new(&path),
+                &id,
+                &mut index.lock().unwrap(),
+            ),
+            _ => Err(io::Error::other("Invalid completed media record.")),
+        };
+        match result {
+            Ok(path) => {
+                let saved = serde_json::to_string(&path.to_string_lossy()).unwrap_or_default();
+                update(&format!("YR_SAVED {saved}"), progress, ctx);
+            }
+            Err(error) => update(
+                &format!("ERROR: Cannot save completed media: {error}"),
+                progress,
+                ctx,
+            ),
+        }
+    } else {
+        update(line, progress, ctx);
     }
 }
 
@@ -569,22 +605,22 @@ mod tests {
     }
 
     #[test]
-    fn output_templates_omit_video_id_for_music_and_video() {
+    fn staging_templates_include_ids_for_unique_processing() {
         assert_eq!(
             output_template(Media::Music, Naming::TitleArtist),
-            "%(title).100B%(artist& - {}|).65B.%(ext)s"
+            "%(title).100B%(artist& - {}|).65B [%(id)s].%(ext)s"
         );
         assert_eq!(
             output_template(Media::Music, Naming::Title),
-            "%(title).165B.%(ext)s"
+            "%(title).165B [%(id)s].%(ext)s"
         );
         assert_eq!(
             output_template(Media::Video, Naming::TitleArtist),
-            "%(title).165B.%(ext)s"
+            "%(title).165B [%(id)s].%(ext)s"
         );
         assert_eq!(
             output_template(Media::Video, Naming::Title),
-            "%(title).165B.%(ext)s"
+            "%(title).165B [%(id)s].%(ext)s"
         );
     }
 
