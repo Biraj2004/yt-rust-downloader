@@ -1,8 +1,22 @@
 # User guide
 
+## Which download to choose
+
+Both Windows x64 release files run the same application, and both store your settings (`%LOCALAPPDATA%\YT Rust Downloader\settings.json`) and any app-managed media engines (`%LOCALAPPDATA%\YT Rust Downloader\engines`) in your Windows user profile:
+
+- **Per-user Installer (`yt-rust-downloader-<version>-windows-x64-setup.exe`) — Recommended for long-term daily use**: Installs into `%LOCALAPPDATA%\Programs\YT Rust Downloader` without administrator privileges, adds a Start Menu shortcut (and an optional Desktop shortcut), registers an uninstaller in Windows **Installed apps**, and updates cleanly in place when you run a newer setup file.
+- **Portable / Direct EXE (`yt-rust-downloader-<version>-windows-x64.exe`) — Best for no-install or on-the-go use**: Runs directly from any folder (`Downloads`, a tools folder, or a removable drive) with no installation, no shortcuts, and no Windows **Installed apps** entry. To update it, use the built-in updater or replace the `.exe` with the newer version.
+
+## App updates
+
+The app checks [GitHub Releases](https://github.com/Biraj2004/yt-rust-downloader/releases) at startup (and on demand via **About → Check for updates**). When a newer version is available:
+
+- **Installed app**: Click **Install update** to download and SHA-256 verify the latest installer, replace the previous version cleanly in place, keep all saved preferences, and relaunch.
+- **Portable EXE**: Click **Update portable EXE** to download and SHA-256 verify the latest executable, remove the previous version automatically on launch, and keep all saved preferences.
+
 ## First run
 
-Open the portable Windows x64 executable. On first launch, the window opens centered on the display under your pointer (`1008 × 560` logical points, or fitted to smaller screens). You can expand the window up to the usable monitor work area without shrinking below the default size. Subsequent launches restore your last normal size and position.
+Open the installed app from the Start Menu (or run the portable Windows x64 executable directly). On first launch, the window opens centered on the display under your pointer (`1008 × 560` logical points, or fitted to smaller screens). You can expand the window up to the usable monitor work area without shrinking below the default size. Subsequent launches restore your last normal size and position.
 
 Select **Music** or **Video** in the sidebar. Pick **Single** or **Playlist**, paste a public YouTube or YouTube Music link, and choose where to save files. Each tab remembers its own destination folder and displays a live summary of existing media files and total size in that folder.
 

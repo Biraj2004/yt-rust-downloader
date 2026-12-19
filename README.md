@@ -33,7 +33,16 @@ See the [User guide](guide/USAGE.md), [Architecture & verification handoff](guid
 
 ## Run on Windows
 
-Open the portable Windows x64 EXE (or run the optional per-user installer). If any engine is missing, open **Tools** and click **Set up missing tools** to install SHA-256 verified builds into Local AppData. Systems with `yt-dlp`, `FFmpeg`, `FFprobe`, and `Deno` or `Node.js` on Windows PATH are detected automatically.
+Download either Windows x64 build from [Releases](https://github.com/Biraj2004/yt-rust-downloader/releases):
+
+| Release file | What it does | Best for |
+| --- | --- | --- |
+| **`yt-rust-downloader-<version>-windows-x64-setup.exe`** (Installer) | Installs per-user into `%LOCALAPPDATA%\Programs\YT Rust Downloader` (no admin rights needed), creates a Start Menu shortcut (plus optional Desktop shortcut), registers in Windows **Installed apps** for clean uninstall, and upgrades in place. | **Recommended for long-term daily use** on your main PC |
+| **`yt-rust-downloader-<version>-windows-x64.exe`** (Portable / Direct EXE) | Runs directly when double-clicked from any folder without installing, writing shortcuts, or registering an uninstaller. Replace the `.exe` to update. | **Quick trials, USB/portable folders, or no-install setups** |
+
+Both builds run the exact same app and store your preferences (`settings.json`) and any app-managed tools (`engines\`) under `%LOCALAPPDATA%\YT Rust Downloader`. The app also checks GitHub Releases for newer versions and lets you verify and install updates directly from the **About** page (or banner) without losing preferences or leaving old binaries behind. Each release also includes `.sha256` checksum files and `third-party-licenses.txt`.
+
+If any media engine is missing on first run, open **Tools** and click **Set up missing tools** to install SHA-256 verified builds into Local AppData. Systems with `yt-dlp`, `FFmpeg`, `FFprobe`, and `Deno` or `Node.js` on Windows PATH are detected automatically.
 
 ## Credits & Open Source
 

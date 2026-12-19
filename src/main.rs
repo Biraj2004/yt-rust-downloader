@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_update;
 mod dialog;
 mod download;
 mod managed;
@@ -54,6 +55,7 @@ fn set_taskbar_icon(context: &eframe::CreationContext<'_>) {
 }
 
 fn main() -> eframe::Result {
+    app_update::cleanup_after_launch();
     // The shell uses the same identity as the Start menu shortcut.
     unsafe {
         windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID(windows_sys::w!(

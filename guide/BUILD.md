@@ -9,15 +9,15 @@ cargo test --locked
 cargo run --locked
 ```
 
-## Portable release
+## Packaging releases (Portable EXE & Installer)
 
 ```powershell
 pwsh -File packaging/package.ps1 -Portable
 ```
 
-This writes a versioned Windows x64 EXE, SHA-256 checksum, and dependency license notice under the root `executables/` folder. The executable starts directly from any writable or read-only location. Downloaded tools and preferences use Windows Local AppData. The portable EXE is unsigned. Local packages use the version in `Cargo.toml`.
+This writes the standalone direct-run Windows x64 executable (`yt-rust-downloader-<version>-windows-x64.exe`), its `.sha256` checksum, and the third-party license notice under `executables/`. It runs directly from any writable or read-only location without installation. Both the portable EXE and the installed app store downloaded tools and preferences in Windows Local AppData (`%LOCALAPPDATA%\YT Rust Downloader`). The binaries are unsigned, and local packages use the version in `Cargo.toml`.
 
-The optional per-user Inno Setup package is built by running the script without `-Portable`. Set `-Compiler C:\path\to\ISCC.exe` if the compiler is outside standard install folders. Setup files go to `dist/`.
+To build the optional per-user Inno Setup installer (`dist/yt-rust-downloader-<version>-windows-x64-setup.exe`), run the script without `-Portable`. Set `-Compiler C:\path\to\ISCC.exe` if Inno Setup is outside standard install folders. The installer places the app in `%LOCALAPPDATA%\Programs\YT Rust Downloader`, adds Start Menu (and optional Desktop) shortcuts, and registers an uninstaller in Windows **Installed apps**.
 
 ## Automated releases
 

@@ -136,8 +136,8 @@ impl Drop for Download {
 
 fn output_template(media: Media, naming: Naming) -> &'static str {
     match (media, naming) {
-        (Media::Music, Naming::TitleArtist) => "%(title).100B%(artist& - {}|).65B [%(id)s].%(ext)s",
-        _ => "%(title).165B [%(id)s].%(ext)s",
+        (Media::Music, Naming::TitleArtist) => "%(title).100B%(artist& - {}|).65B.%(ext)s",
+        _ => "%(title).165B.%(ext)s",
     }
 }
 
@@ -167,7 +167,7 @@ fn download_command(request: &Request, tools: &Tools, dest: &Path, archive: &Pat
         "--print",
         "before_dl:YR_ITEM %(playlist_index)s %(n_entries,playlist_count)s %(title)j",
         "--print",
-        "after_move:YR_SAVED %(filepath)j",
+        "after_move:YR_SAVED %(id)j %(filepath)j",
         "--progress-template",
         "download:YR_PROGRESS %(progress._percent_str)j %(progress._speed_str)j %(progress._downloaded_bytes_str)j %(progress._total_bytes_str,progress._total_bytes_estimate_str)j",
         "--progress-template",
@@ -264,9 +264,13 @@ fn execute(
         state.phase = "Checking source";
     }
     ctx.request_repaint();
+    let index = Mutex::new(storage::ArchiveIndex::load(&directory));
     let mut cmd = download_command(request, tools, &directory, archive.path());
     cmd.arg("--").arg(request.source_url().as_ref());
-    let result = run(&mut cmd, cancel, |line, _| update(line, state, ctx));
+    let result = run(&mut cmd, cancel, |line, _| {
+        record_saved_line(line, &index);
+        update(line, state, ctx);
+    });
     // Remove the scratch directory only when empty so interrupted streams remain resumable.
     let _ = fs::remove_dir(directory.join(".yt-rust-work"));
     result?;
@@ -306,6 +310,26 @@ fn parse_count(token: Option<&str>) -> Option<usize> {
         .filter(|&count| count > 0)
 }
 
+fn parse_saved(rest: &str) -> (Option<String>, Option<String>) {
+    let mut deserializer = serde_json::Deserializer::from_str(rest).into_iter::<String>();
+    match (
+        deserializer.next().and_then(Result::ok),
+        deserializer.next().and_then(Result::ok),
+    ) {
+        (Some(id), Some(path)) => (Some(id), Some(path)),
+        (Some(path), None) => (None, Some(path)),
+        _ => (None, None),
+    }
+}
+
+fn record_saved_line(line: &str, index: &Mutex<storage::ArchiveIndex>) {
+    if let Some(rest) = line.strip_prefix("YR_SAVED ")
+        && let (Some(id), Some(path)) = parse_saved(rest.trim())
+    {
+        let _ = index.lock().unwrap().record(&id, Path::new(&path));
+    }
+}
+
 fn update(line: &str, progress: &Mutex<Progress>, ctx: &Context) {
     let mut state = progress.lock().unwrap();
     if let Some(rest) = line.strip_prefix("YR_ITEM ") {
@@ -330,7 +354,7 @@ fn update(line: &str, progress: &Mutex<Progress>, ctx: &Context) {
         state.speed.clear();
     } else if let Some(saved) = line.strip_prefix("YR_SAVED ") {
         state.added += 1;
-        if let Ok(path) = serde_json::from_str::<String>(saved.trim())
+        if let (_, Some(path)) = parse_saved(saved.trim())
             && let Ok(meta) = fs::metadata(&path)
         {
             state.saved_bytes = state.saved_bytes.saturating_add(meta.len());
@@ -433,7 +457,8 @@ mod tests {
         let temp = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(temp.path(), vec![0u8; 2048]).unwrap();
         let saved_line = format!(
-            "YR_SAVED {}",
+            "YR_SAVED {} {}",
+            serde_json::to_string("abcdefghijk").unwrap(),
             serde_json::to_string(&temp.path().display().to_string()).unwrap()
         );
 
@@ -541,6 +566,26 @@ mod tests {
                 .any(|pair| pair == ["--convert-thumbnails", "jpg"])
         );
         assert!(!video_args.iter().any(|arg| arg.contains("crop=")));
+    }
+
+    #[test]
+    fn output_templates_omit_video_id_for_music_and_video() {
+        assert_eq!(
+            output_template(Media::Music, Naming::TitleArtist),
+            "%(title).100B%(artist& - {}|).65B.%(ext)s"
+        );
+        assert_eq!(
+            output_template(Media::Music, Naming::Title),
+            "%(title).165B.%(ext)s"
+        );
+        assert_eq!(
+            output_template(Media::Video, Naming::TitleArtist),
+            "%(title).165B.%(ext)s"
+        );
+        assert_eq!(
+            output_template(Media::Video, Naming::Title),
+            "%(title).165B.%(ext)s"
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ YT Rust Downloader is a native Windows x64 desktop app built in Rust (`egui`/`ef
 | `src/ui.rs`, `src/ui/design.rs` | Theme tokens, `16×16` vector icons, navigation rail, Music/Video/Tools/About views, dual playlist progress, solid scrollbars |
 | `src/dialog.rs`, `src/settings.rs` | Native COM file/folder dialogs, path prefix cleanup (`clean_path`), Downloads folder lookup, local JSON settings |
 | `src/request.rs` | Strict YouTube URL & ID validation, naming/metadata flags, canonical `Request` |
-| `src/tools.rs`, `src/managed.rs` | PATH discovery, executable version checks, HTTPS + SHA-256 verified managed tool installs |
+| `src/tools.rs`, `src/managed.rs`, `src/app_update.rs` | PATH discovery, executable version checks, HTTPS + SHA-256 verified managed tool installs and in-app self-updates |
 | `src/video.rs`, `src/placement.rs` | Video presets, metadata/subtitle flags, DPI-aware monitor centering & min/max resize limits |
 | `src/download.rs`, `src/process.rs` | Single-worker engine runner, per-item & playlist progress parser, byte tracking, Windows Job Object ownership |
 | `src/storage.rs` | Exclusive directory locks, playlist folder lookup, archive reconstruction, fast `folder_stats` & `format_bytes` |
@@ -23,7 +23,7 @@ YT Rust Downloader is a native Windows x64 desktop app built in Rust (`egui`/`ef
 
 - **Desktop rendering.** Event-driven `egui` renders via `glow`. The v1.0.3 x64 EXE measured 4.27 MiB before external tools. On Windows 10 build 19045 it used 30.8 MiB of private memory and 69.7 MiB of working set 12 seconds after launch with no download running.
 - **RTSS overlay suppression**: `src/main.rs` exports `RTSSHooksCompatibility = 0` via `packaging/app.def` (GNU) and `/EXPORT:RTSSHooksCompatibility,DATA` (MSVC) so RivaTuner Statistics Server skips OpenGL overlay injection.
-- **Per-item + playlist progress without overhead**: `yt-dlp` streams `YR_ITEM %(playlist_index)s %(n_entries,playlist_count)s %(title)j`, `YR_PROGRESS` (percentage, speed, downloaded/total bytes), and `YR_SAVED %(filepath)j` inside the single lazy-playlist run—zero extra network queries and bounded string buffers in memory.
+- **Per-item + playlist progress without overhead**: `yt-dlp` streams `YR_ITEM %(playlist_index)s %(n_entries,playlist_count)s %(title)j`, `YR_PROGRESS` (percentage, speed, downloaded/total bytes), and `YR_SAVED %(id)j %(filepath)j` inside the single lazy-playlist run—zero extra network queries and bounded string buffers in memory.
 - **Non-blocking folder metrics**: `storage::folder_stats` performs a shallow single-directory scan of non-empty media files on a background thread at startup, destination change, and download completion.
 - **Explicit security boundaries**: Strict URL host/scheme/ID validation, `--` argument separator, `--ignore-config --no-plugin-dirs`, directory locks, `.yt-rust-work` staging, Job Object process-tree cleanup, and SHA-256 checksum validation before atomic engine swap.
 

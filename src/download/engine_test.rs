@@ -144,7 +144,7 @@ fn engines_encode_and_refresh_playlist() {
     let thumbnail_url = url::Url::from_file_path(thumbnail).unwrap().to_string();
     let file_url = url::Url::from_file_path(source).unwrap().to_string();
     let playlist = root.join("playlist.json");
-    let run_fixture = |media, video: Video, dest: &Path, entries: Vec<Value>, shape| {
+    let run_fixture = |media, naming, video: Video, dest: &Path, entries: Vec<Value>, shape| {
         let contents = if shape {
             json!({"_type": "playlist", "id": "PLFixture", "title": "Fixture Playlist", "extractor": "youtube:tab", "extractor_key": "YoutubeTab", "entries": entries})
         } else {
@@ -159,7 +159,7 @@ fn engines_encode_and_refresh_playlist() {
             },
             destination: dest.to_owned(),
             media,
-            naming: Naming::TitleArtist,
+            naming,
             metadata: true,
             video,
         };
@@ -171,10 +171,12 @@ fn engines_encode_and_refresh_playlist() {
             "--load-info-json",
         ])
         .arg(&playlist);
+        let index = Mutex::new(storage::ArchiveIndex::load(dest));
         let progress = Mutex::new(Progress::default());
         let ctx = Context::default();
         let lines = Mutex::new(Vec::new());
         let result = run(&mut cmd, &AtomicBool::new(false), |line, _| {
+            record_saved_line(line, &index);
             update(line, &progress, &ctx);
             lines.lock().unwrap().push(line.to_owned());
         });
@@ -190,12 +192,27 @@ fn engines_encode_and_refresh_playlist() {
     let one = entry("Fixture0001", &file_url, &thumbnail_url);
     let two = entry("Fixture0002", &file_url, &thumbnail_url);
     for media in [Media::Music, Media::Video] {
-        let first = run_fixture(media, Video::default(), root, vec![one.clone()], false);
+        let first = run_fixture(
+            media,
+            Naming::TitleArtist,
+            Video::default(),
+            root,
+            vec![one.clone()],
+            false,
+        );
         assert_eq!(first.added, 1);
-        let initial = run_fixture(media, Video::default(), &dest, vec![one.clone()], true);
+        let initial = run_fixture(
+            media,
+            Naming::TitleArtist,
+            Video::default(),
+            &dest,
+            vec![one.clone()],
+            true,
+        );
         assert_eq!(initial.added, 1);
         let refresh = run_fixture(
             media,
+            Naming::TitleArtist,
             Video::default(),
             &dest,
             vec![one.clone(), two.clone()],
@@ -204,6 +221,7 @@ fn engines_encode_and_refresh_playlist() {
         assert_eq!((refresh.added, refresh.skipped), (1, 1));
         let unchanged = run_fixture(
             media,
+            Naming::TitleArtist,
             Video::default(),
             &dest,
             vec![one.clone(), two.clone()],
@@ -211,8 +229,8 @@ fn engines_encode_and_refresh_playlist() {
         );
         assert_eq!((unchanged.added, unchanged.skipped), (0, 2));
         let file = match media {
-            Media::Music => dest.join("Fixture Fixture0001 - Test Artist [Fixture0001].mp3"),
-            Media::Video => dest.join("Fixture Fixture0001 [Fixture0001].mkv"),
+            Media::Music => dest.join("Fixture Fixture0001 - Test Artist.mp3"),
+            Media::Video => dest.join("Fixture Fixture0001.mkv"),
         };
         check_file(
             &tools.get(Kind::Ffprobe).unwrap().path,
@@ -224,6 +242,21 @@ fn engines_encode_and_refresh_playlist() {
             },
         );
     }
+    let title_only_dest = tempfile::tempdir_in(root).unwrap();
+    let title_only = run_fixture(
+        Media::Music,
+        Naming::Title,
+        Video::default(),
+        title_only_dest.path(),
+        vec![one.clone()],
+        false,
+    );
+    assert_eq!(title_only.added, 1);
+    check_file(
+        &tools.get(Kind::Ffprobe).unwrap().path,
+        &title_only_dest.path().join("Fixture Fixture0001.mp3"),
+        "mp3",
+    );
     for (container, codec, expected) in [
         (Container::Mp4, Codec::Auto, "mpeg4"),
         (Container::Mkv, Codec::Hevc, "hevc"),
@@ -235,12 +268,18 @@ fn engines_encode_and_refresh_playlist() {
             codec,
             ..Video::default()
         };
-        let report = run_fixture(Media::Video, video, dest.path(), vec![one.clone()], false);
+        let report = run_fixture(
+            Media::Video,
+            Naming::TitleArtist,
+            video,
+            dest.path(),
+            vec![one.clone()],
+            false,
+        );
         assert_eq!(report.added, 1);
-        let file = dest.path().join(format!(
-            "Fixture Fixture0001 [Fixture0001].{}",
-            container.extension()
-        ));
+        let file = dest
+            .path()
+            .join(format!("Fixture Fixture0001.{}", container.extension()));
         check_file(&tools.get(Kind::Ffprobe).unwrap().path, &file, expected);
     }
 }

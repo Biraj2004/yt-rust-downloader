@@ -1,4 +1,4 @@
-param(
+﻿param(
     [Parameter(Mandatory)][ValidateSet('Prepare', 'Package', 'Publish')][string]$Phase,
     [Parameter(Mandatory)][string]$OutputDirectory
 )
@@ -105,9 +105,14 @@ if ($Phase -eq 'Prepare') {
     $commits = @(git log --max-count=12 '--format=%H%x09%s' $range -- $nativePaths)
     $url = 'https://github.com/Biraj2004/yt-rust-downloader'
     $notes = @(
-        '## Windows x64'
+        '## Windows x64 Downloads'
         ''
-        'Download the portable EXE or the per-user installer below. SHA-256 checksums and third-party licenses are included.'
+        'Both files run the same app and store settings and app-managed tools in `%LOCALAPPDATA%\YT Rust Downloader`. Choose the one that fits how you want to run it:'
+        ''
+        "- **Per-user Installer (``yt-rust-downloader-$version-windows-x64-setup.exe``) — Recommended for everyday use:** Installs into ``%LOCALAPPDATA%\Programs\YT Rust Downloader\`` (no admin rights required), adds a Start Menu shortcut (optional Desktop shortcut), registers in Windows **Installed apps** for clean removal, and upgrades in place when you run a newer installer."
+        "- **Portable / Direct EXE (``yt-rust-downloader-$version-windows-x64.exe``) — No installation required:** Double-click to run directly from any folder without shortcuts or an Installed apps entry. Replace the ``.exe`` file to update."
+        ''
+        "SHA-256 checksums (``.sha256``) and dependency notices (``yt-rust-downloader-$version-third-party-licenses.txt``) are attached below."
         ''
         '## Changes'
         ''

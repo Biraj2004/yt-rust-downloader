@@ -1,4 +1,5 @@
 use std::{
+    collections::{BTreeMap, HashSet},
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -7,6 +8,8 @@ use std::{
 use tempfile::NamedTempFile;
 
 use crate::request::valid_id;
+
+const ARCHIVE_INDEX: &str = ".yt-rust-archive";
 
 pub fn lock_directory(directory: &Path) -> io::Result<fs::File> {
     let lock = fs::OpenOptions::new()
@@ -60,6 +63,53 @@ pub fn create_playlist_folder(root: &Path, title: &str, id: &str) -> io::Result<
     Ok(folder)
 }
 
+#[derive(Default)]
+pub struct ArchiveIndex {
+    path: PathBuf,
+    entries: BTreeMap<String, String>,
+}
+
+impl ArchiveIndex {
+    pub fn load(destination: &Path) -> Self {
+        let path = destination.join(ARCHIVE_INDEX);
+        let entries = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<BTreeMap<String, String>>(&bytes).ok())
+            .map(|raw| {
+                raw.into_iter()
+                    .filter(|(name, id)| !name.is_empty() && valid_id(id, 11, 11))
+                    .collect()
+            })
+            .unwrap_or_default();
+        Self { path, entries }
+    }
+
+    pub fn record(&mut self, id: &str, file: &Path) -> io::Result<()> {
+        if !valid_id(id, 11, 11) {
+            return Ok(());
+        }
+        let Some(name) = file.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+            return Ok(());
+        };
+        if self.entries.get(&name).map(String::as_str) == Some(id) {
+            return Ok(());
+        }
+        self.entries.insert(name, id.to_owned());
+        self.save()
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let Some(dir) = self.path.parent() else {
+            return Ok(());
+        };
+        let mut file = NamedTempFile::new_in(dir)?;
+        serde_json::to_writer(&mut file, &self.entries)?;
+        file.flush()?;
+        file.persist(&self.path)?;
+        Ok(())
+    }
+}
+
 fn media_id<'a>(file_name: &'a str, format: &str) -> Option<&'a str> {
     let (stem, extension) = file_name.rsplit_once('.')?;
     if !extension.eq_ignore_ascii_case(format) {
@@ -70,15 +120,34 @@ fn media_id<'a>(file_name: &'a str, format: &str) -> Option<&'a str> {
 }
 
 pub fn archive(destination: &Path, format: &str) -> io::Result<NamedTempFile> {
+    let mut index = ArchiveIndex::load(destination);
     let mut archive = NamedTempFile::new()?;
+    let mut present = HashSet::new();
     for entry in fs::read_dir(destination)? {
         let entry = entry?;
-        if entry.file_type()?.is_file()
-            && let Some(id) = media_id(&entry.file_name().to_string_lossy(), format)
-            && entry.metadata()?.len() > 0
-        {
-            writeln!(archive, "youtube {id}")?;
+        if entry.file_type()?.is_file() && entry.metadata()?.len() > 0 {
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            let matches_format = Path::new(&file_name)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case(format));
+            if matches_format
+                && let Some(id) = index
+                    .entries
+                    .get(&file_name)
+                    .map(String::as_str)
+                    .filter(|id| valid_id(id, 11, 11))
+                    .or_else(|| media_id(&file_name, format))
+            {
+                writeln!(archive, "youtube {id}")?;
+            }
+            present.insert(file_name);
         }
+    }
+    let before = index.entries.len();
+    index.entries.retain(|name, _| present.contains(name));
+    if index.entries.len() != before {
+        let _ = index.save();
     }
     archive.flush()?;
     Ok(archive)
@@ -190,6 +259,46 @@ mod tests {
             })
             .count();
         assert_eq!(pending, 51);
+    }
+
+    #[test]
+    fn archive_index_tracks_clean_filenames_across_formats_and_deletions() {
+        let root = tempfile::tempdir().unwrap();
+        let mp3 = root.path().join("Night Train - Test Artist.mp3");
+        let mkv = root.path().join("Night Train.mkv");
+        let empty = root.path().join("Empty Track.mp3");
+        fs::write(&mp3, "audio").unwrap();
+        fs::write(&mkv, "video").unwrap();
+        fs::write(&empty, "").unwrap();
+
+        let mut index = ArchiveIndex::load(root.path());
+        index.record("abcdefghijk", &mp3).unwrap();
+        index.record("abcdefghijk", &mkv).unwrap();
+        index.record("lmnopqrstuv", &empty).unwrap();
+
+        let mp3_archive = fs::read_to_string(archive(root.path(), "mp3").unwrap().path()).unwrap();
+        assert_eq!(
+            mp3_archive.lines().collect::<Vec<_>>(),
+            vec!["youtube abcdefghijk"]
+        );
+
+        let mkv_archive = fs::read_to_string(archive(root.path(), "mkv").unwrap().path()).unwrap();
+        assert_eq!(
+            mkv_archive.lines().collect::<Vec<_>>(),
+            vec!["youtube abcdefghijk"]
+        );
+
+        fs::remove_file(&mp3).unwrap();
+        let mp3_after_delete =
+            fs::read_to_string(archive(root.path(), "mp3").unwrap().path()).unwrap();
+        assert!(mp3_after_delete.is_empty());
+
+        let mkv_still_present =
+            fs::read_to_string(archive(root.path(), "mkv").unwrap().path()).unwrap();
+        assert_eq!(
+            mkv_still_present.lines().collect::<Vec<_>>(),
+            vec!["youtube abcdefghijk"]
+        );
     }
 
     #[test]

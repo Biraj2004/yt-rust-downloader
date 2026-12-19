@@ -90,7 +90,7 @@ pub fn executable(kind: Kind) -> Option<PathBuf> {
     file.is_file().then_some(file)
 }
 
-fn is_digest(text: &str) -> bool {
+pub(crate) fn is_digest(text: &str) -> bool {
     text.len() == 64 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
@@ -139,6 +139,16 @@ fn run(mut command: Command, cancel: &AtomicBool, action: &str) -> io::Result<()
 }
 
 fn fetch(url: &str, output: &Path, max: u64, cancel: &AtomicBool) -> io::Result<()> {
+    fetch_with_action(url, output, max, cancel, "Download from the tool publisher")
+}
+
+pub(crate) fn fetch_with_action(
+    url: &str,
+    output: &Path,
+    max: u64,
+    cancel: &AtomicBool,
+    action: &str,
+) -> io::Result<()> {
     let mut cmd = hidden(system_tool("curl.exe")?);
     cmd.args([
         "--disable",
@@ -170,7 +180,7 @@ fn fetch(url: &str, output: &Path, max: u64, cancel: &AtomicBool) -> io::Result<
     .arg("--")
     .arg(url)
     .stdout(Stdio::null());
-    run(cmd, cancel, "Download from the tool publisher")?;
+    run(cmd, cancel, action)?;
     if fs::metadata(output)?.len() > max {
         return Err(io::Error::other(
             "The publisher response exceeded its size limit.",
@@ -247,7 +257,7 @@ fn ffmpeg_asset(scratch: &Path, cancel: &AtomicBool) -> io::Result<(String, Stri
     Ok((ZIP.to_owned(), digest.to_ascii_lowercase()))
 }
 
-fn verify_digest(
+pub(crate) fn verify_digest(
     input: &Path,
     expected: &str,
     scratch: &Path,

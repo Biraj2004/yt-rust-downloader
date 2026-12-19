@@ -15,6 +15,7 @@ use eframe::egui::{
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use crate::{
+    app_update::{self, CheckStatus, InstallKind, ReleaseInfo},
     dialog,
     download::{Download, Progress},
     managed::{self, Package},
@@ -85,6 +86,20 @@ impl Drop for ToolUpdate {
     }
 }
 
+struct AppUpdateWorker {
+    label: String,
+    cancel: Arc<AtomicBool>,
+    output: mpsc::Receiver<std::io::Result<()>>,
+}
+
+impl Drop for AppUpdateWorker {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+type UpdateCheckTask = (bool, mpsc::Receiver<std::io::Result<CheckStatus>>);
+
 pub struct App {
     owner: isize,
     icon: egui::TextureHandle,
@@ -108,6 +123,12 @@ pub struct App {
     video_stats: FolderStats,
     stats_rx: [Option<mpsc::Receiver<FolderStats>>; 2],
     stats_refreshed_for_finished: bool,
+    install_kind: InstallKind,
+    app_update_check: Option<UpdateCheckTask>,
+    available_update: Option<ReleaseInfo>,
+    app_update_status: Option<(bool, String)>,
+    app_update_dismissed: bool,
+    app_updater: Option<AppUpdateWorker>,
 }
 
 impl App {
@@ -152,8 +173,15 @@ impl App {
             video_stats: FolderStats::default(),
             stats_rx: [None, None],
             stats_refreshed_for_finished: false,
+            install_kind: InstallKind::detect(),
+            app_update_check: None,
+            available_update: None,
+            app_update_status: None,
+            app_update_dismissed: false,
+            app_updater: None,
         };
         app.check_tools(ctx);
+        app.check_app_update(ctx, false);
         app.refresh_folder_stats(ctx, Media::Music);
         app.refresh_folder_stats(ctx, Media::Video);
         app
@@ -177,6 +205,49 @@ impl App {
             ctx.request_repaint();
         });
         self.stats_rx[slot] = Some(rx);
+    }
+
+    fn check_app_update(&mut self, ctx: &Context, manual: bool) {
+        if self.app_update_check.is_some() || self.app_updater.is_some() {
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        if manual {
+            self.app_update_status = None;
+            self.app_update_dismissed = false;
+        }
+        self.app_update_check = Some((manual, rx));
+        thread::spawn(move || {
+            let _ = tx.send(app_update::check_latest(&worker_cancel));
+            ctx.request_repaint();
+        });
+    }
+
+    fn start_app_update(&mut self, ctx: &Context) {
+        if self.busy() || self.updater.is_some() || self.app_updater.is_some() {
+            return;
+        }
+        let Some(info) = self.available_update.clone() else {
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        let label = format!("Downloading update v{}…", info.version);
+        self.app_update_status = None;
+        self.app_updater = Some(AppUpdateWorker {
+            label,
+            cancel,
+            output: rx,
+        });
+        thread::spawn(move || {
+            let _ = tx.send(app_update::apply_update(&info, &worker_cancel));
+            ctx.request_repaint();
+        });
     }
 
     fn check_tools(&mut self, ctx: &Context) {
@@ -390,6 +461,66 @@ impl App {
             let media = task.media;
             self.refresh_folder_stats(ctx, media);
         }
+        if let Some((manual, rx)) = &self.app_update_check {
+            let manual = *manual;
+            let result = match rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err(std::io::Error::other("Update check stopped.")))
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+            if let Some(result) = result {
+                self.app_update_check = None;
+                match result {
+                    Ok(CheckStatus::Available(info)) => {
+                        self.app_update_status =
+                            Some((false, format!("Version v{} is available.", info.version)));
+                        self.available_update = Some(*info);
+                    }
+                    Ok(CheckStatus::UpToDate) => {
+                        self.available_update = None;
+                        if manual {
+                            self.app_update_status = Some((
+                                false,
+                                concat!(
+                                    "You are running the latest version (v",
+                                    env!("CARGO_PKG_VERSION"),
+                                    ")."
+                                )
+                                .to_owned(),
+                            ));
+                        }
+                    }
+                    Err(error) => {
+                        if manual {
+                            self.app_update_status = Some((true, error.to_string()));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(worker) = &self.app_updater {
+            let result = match worker.output.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => Some(Err(std::io::Error::other(
+                    "Update installation stopped unexpectedly.",
+                ))),
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+            if let Some(result) = result {
+                self.app_updater = None;
+                match result {
+                    Ok(()) => {
+                        self.save();
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                    Err(error) => {
+                        self.app_update_status = Some((true, error.to_string()));
+                    }
+                }
+            }
+        }
     }
 
     fn remember_window(&mut self, ctx: &Context) {
@@ -502,6 +633,7 @@ impl App {
                             Some(ROSE)
                         }
                         Page::Tools if tools_missing => Some(RED),
+                        Page::About if self.available_update.is_some() => Some(ROSE),
                         _ => None,
                     };
                     if nav_button(ui, page.label(), page.icon(), selected, dot).clicked() {
@@ -592,6 +724,64 @@ impl App {
                 |ui| {
                     if icon_button(ui, "Open Tools", Icon::Tools, true, false).clicked() {
                         self.page = Page::Tools;
+                    }
+                },
+            );
+            ui.add_space(12.0);
+        }
+
+        if let Some(worker) = &self.app_updater {
+            let cancelling = worker.cancel.load(Ordering::Relaxed);
+            let label = worker.label.clone();
+            banner(ui, Icon::Download, ROSE, ROSE_BG, &label, |ui| {
+                if icon_button(
+                    ui,
+                    if cancelling {
+                        "Cancelling…"
+                    } else {
+                        "Cancel"
+                    },
+                    Icon::Close,
+                    !cancelling,
+                    false,
+                )
+                .clicked()
+                {
+                    worker.cancel.store(true, Ordering::Relaxed);
+                }
+            });
+            ui.add_space(12.0);
+        } else if !self.app_update_dismissed
+            && let Some(info) = self.available_update.clone()
+        {
+            let can_update = !busy && self.updater.is_none();
+            let action = match self.install_kind {
+                InstallKind::Installed => "Install update",
+                InstallKind::Portable => "Update EXE",
+            };
+            banner(
+                ui,
+                Icon::Download,
+                ROSE,
+                ROSE_BG,
+                &format!("YT Rust Downloader v{} is available.", info.version),
+                |ui| {
+                    if icon_button_with_height(ui, "", Icon::Close, true, false, 30.0)
+                        .on_hover_text("Dismiss")
+                        .clicked()
+                    {
+                        self.app_update_dismissed = true;
+                    }
+                    if icon_button(ui, "Details", Icon::Info, true, false).clicked() {
+                        self.page = Page::About;
+                    }
+                    if icon_button(ui, action, Icon::Download, can_update, true)
+                        .on_hover_text(
+                            "Downloads and SHA-256 verifies the update, replaces the previous app binary, and keeps your preferences.",
+                        )
+                        .clicked()
+                    {
+                        self.start_app_update(ctx);
                     }
                 },
             );
@@ -1417,9 +1607,119 @@ impl eframe::App for App {
                         Page::Music => self.form(ctx, ui, Media::Music),
                         Page::Video => self.form(ctx, ui, Media::Video),
                         Page::Tools => self.tools_page(ctx, ui),
-                        Page::About => about(ui, self.icon.id()),
+                        Page::About => self.about_page(ctx, ui),
                     });
             });
+    }
+}
+
+impl App {
+    fn about_page(&mut self, ctx: &Context, ui: &mut Ui) {
+        let busy = self.busy() || self.updater.is_some();
+        let checking = self.app_update_check.is_some();
+        let updating = self.app_updater.is_some();
+        let install_kind = self.install_kind;
+        let available = self.available_update.clone();
+        let status = self.app_update_status.clone();
+        let updating_label = self
+            .app_updater
+            .as_ref()
+            .map(|worker| (worker.label.clone(), worker.cancel.load(Ordering::Relaxed)));
+
+        about(ui, self.icon.id(), |ui| {
+            surface(ui, |ui| {
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), 34.0),
+                    Layout::right_to_left(Align::Center),
+                    |ui| {
+                        if let Some((label, cancelling)) = &updating_label {
+                            if icon_button(
+                                ui,
+                                if *cancelling { "Cancelling…" } else { "Cancel" },
+                                Icon::Close,
+                                !*cancelling,
+                                false,
+                            )
+                            .clicked()
+                                && let Some(worker) = &self.app_updater
+                            {
+                                worker.cancel.store(true, Ordering::Relaxed);
+                            }
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                ui.spinner();
+                                ui.label(RichText::new(label).color(ROSE).strong());
+                            });
+                            return;
+                        }
+
+                        if let Some(info) = &available {
+                            let update_label = match install_kind {
+                                InstallKind::Installed => "Install update",
+                                InstallKind::Portable => "Update portable EXE",
+                            };
+                            if icon_button(ui, update_label, Icon::Download, !busy, true)
+                                .on_hover_text(
+                                    "Downloads and verifies the latest release from GitHub, replaces the old app version, and preserves all preferences.",
+                                )
+                                .clicked()
+                            {
+                                self.start_app_update(ctx);
+                            }
+                            if icon_button(ui, "Release notes", Icon::External, true, false).clicked()
+                            {
+                                ui.ctx()
+                                    .open_url(egui::OpenUrl::new_tab(info.release_url.clone()));
+                            }
+                        }
+                        if icon_button(
+                            ui,
+                            if checking {
+                                "Checking…"
+                            } else {
+                                "Check for updates"
+                            },
+                            Icon::Refresh,
+                            !checking && !updating,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            self.check_app_update(ctx, true);
+                        }
+
+                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                            ui.label(RichText::new("App updates").size(16.0).strong());
+                            pill(ui, install_kind.label(), DIM, FIELD, RULE);
+                            if checking {
+                                ui.spinner();
+                            }
+                        });
+                    },
+                );
+
+                ui.add_space(6.0);
+                if let Some((is_error, text)) = &status {
+                    let color = if *is_error {
+                        RED
+                    } else if available.is_some() {
+                        ROSE
+                    } else {
+                        GREEN
+                    };
+                    ui.label(RichText::new(text).color(color).size(13.0));
+                } else {
+                    let summary = match install_kind {
+                        InstallKind::Installed => {
+                            "Installed updates run setup cleanly over the existing folder and preserve all settings."
+                        }
+                        InstallKind::Portable => {
+                            "Portable updates verify the new executable, remove the previous version, and keep all settings."
+                        }
+                    };
+                    ui.label(RichText::new(summary).color(DIM).size(13.0));
+                }
+            });
+        });
     }
 }
 
@@ -1458,6 +1758,12 @@ mod tests {
             video_stats: FolderStats::default(),
             stats_rx: [None, None],
             stats_refreshed_for_finished: false,
+            install_kind: InstallKind::Portable,
+            app_update_check: None,
+            available_update: None,
+            app_update_status: None,
+            app_update_dismissed: false,
+            app_updater: None,
         }
     }
 
@@ -1486,7 +1792,7 @@ mod tests {
                             Page::Music => app.form(ctx, ui, Media::Music),
                             Page::Video => app.form(ctx, ui, Media::Video),
                             Page::Tools => app.tools_page(ctx, ui),
-                            Page::About => about(ui, app.icon.id()),
+                            Page::About => app.about_page(ctx, ui),
                         });
                 });
         });
@@ -1572,6 +1878,21 @@ mod tests {
                 progress: Arc::new(Mutex::new(progress)),
                 cancel: Arc::new(AtomicBool::new(false)),
             });
+            render_at(&mut app, &ctx, [1008.0, 560.0]);
+        }
+
+        app.install_kind = InstallKind::Installed;
+        app.available_update = Some(ReleaseInfo {
+            version: "9.9.9".into(),
+            tag: "v9.9.9".into(),
+            release_url: "https://github.com/Biraj2004/yt-rust-downloader/releases/tag/v9.9.9"
+                .into(),
+            setup: None,
+            portable: None,
+        });
+        app.app_update_status = Some((false, "Version v9.9.9 is available.".into()));
+        for page in [Page::Music, Page::About] {
+            app.page = page;
             render_at(&mut app, &ctx, [1008.0, 560.0]);
         }
     }

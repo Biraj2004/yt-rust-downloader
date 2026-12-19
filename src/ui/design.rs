@@ -524,7 +524,7 @@ pub fn summary(progress: &Progress) -> [Option<String>; 3] {
     ]
 }
 
-pub fn about(ui: &mut Ui, mark: egui::TextureId) {
+pub fn about(ui: &mut Ui, mark: egui::TextureId, updates: impl FnOnce(&mut Ui)) {
     surface(ui, |ui| {
         ui.horizontal(|ui| {
             Frame::none()
@@ -596,6 +596,8 @@ pub fn about(ui: &mut Ui, mark: egui::TextureId) {
         });
     });
 
+    ui.add_space(12.0);
+    updates(ui);
     ui.add_space(12.0);
 
     ui.label(RichText::new("Credits").size(20.0).strong());
