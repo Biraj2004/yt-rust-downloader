@@ -6,6 +6,7 @@ import { ArrowsOut } from "@phosphor-icons/react/dist/csr/ArrowsOut";
 import { CaretLeft } from "@phosphor-icons/react/dist/csr/CaretLeft";
 import { CaretRight } from "@phosphor-icons/react/dist/csr/CaretRight";
 import { Check } from "@phosphor-icons/react/dist/csr/Check";
+import { Copy } from "@phosphor-icons/react/dist/csr/Copy";
 import { Desktop } from "@phosphor-icons/react/dist/csr/Desktop";
 import { DownloadSimple } from "@phosphor-icons/react/dist/csr/DownloadSimple";
 import { FilmStrip } from "@phosphor-icons/react/dist/csr/FilmStrip";
@@ -158,7 +159,8 @@ function ScreenshotImage({
       src={`assets/preview-${file}.webp`}
       {...screenshotSize}
       alt={`YT Rust Downloader ${name} screen`}
-      fetchPriority={priority ? "high" : "auto"}
+      fetchPriority={priority ? "high" : "low"}
+      loading="eager"
       decoding="async"
       onError={() => setFailed(true)}
     />
@@ -167,22 +169,23 @@ function ScreenshotImage({
 
 const matrix = [
   ["Output", "MP3 with VBR quality 0", "MKV or MP4"],
-  ["Controls", "Title – Artist or Title only", "720p, 1080p, 4K, or best available"],
+  ["Controls", "Title – Artist, or Title", "720p, 1080p, 4K, or Best"],
   [
     "Metadata",
-    "Optional ID3 tags & square cover art",
-    "Optional tags, chapters, thumbnail & captions",
+    "ID3 tags & square cover art",
+    "Tags, chapters, cover & captions",
   ],
-  ["Video codec", "—", "Auto stream copy or H.265 (HEVC)"],
+  ["Video codec", "—", "Auto stream copy or H.265"],
   [
     "Folder hygiene",
-    "Media-only folders · C: drive log registry",
-    "Media-only folders · C: drive log registry",
+    "Media-only · C:\u00A0drive registry",
+    "Media-only · C:\u00A0drive registry",
   ],
 ];
 
 const credits = [
   ["Biraj Sarkar", "Creator and maintainer", "https://github.com/Biraj2004"],
+  ["Rust", "Core language and Cargo toolchain", "https://www.rust-lang.org/"],
   [
     "ytm-rs",
     "Native Rust interface and site inspiration",
@@ -440,41 +443,57 @@ function ScreenshotPreview() {
                 tabIndex={selected ? 0 : -1}
                 onClick={() => setActive(i)}
                 onKeyDown={(event) => moveTab(event, i)}
-                className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border text-[0.86rem] font-medium transition-[background-color,border-color,color] duration-150 ${
+                className={`relative inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border text-[0.86rem] font-medium transition-colors duration-150 ${
                   selected
-                    ? "border-rose/45 bg-rose-bg text-rose-hover"
+                    ? "border-transparent text-rose-hover"
                     : "border-transparent text-muted hover:bg-surface hover:text-ink"
                 }`}
               >
-                <Icon aria-hidden="true" className="max-[380px]:hidden" />
-                {name}
+                {selected && (
+                  <motion.span
+                    layoutId="preview-tab-pill"
+                    aria-hidden="true"
+                    className="absolute inset-0 rounded-lg border border-rose/45 bg-rose-bg"
+                    transition={
+                      reduce
+                        ? { duration: 0 }
+                        : { duration: 0.2, ease: EASE_OUT }
+                    }
+                  />
+                )}
+                <Icon
+                  aria-hidden="true"
+                  className="relative z-10 max-[380px]:hidden"
+                />
+                <span className="relative z-10">{name}</span>
               </button>
             );
           })}
         </div>
 
         <div className="preview-stage">
-          {screens.map((screen) => (
-            <div
-              key={screen.file}
-              role="tabpanel"
-              id={`screen-${screen.file}`}
-              aria-labelledby={`tab-${screen.file}`}
-              hidden={screen.file !== current.file}
-              tabIndex={screen.file === current.file ? 0 : -1}
-            >
-              {screen.file === current.file && (
-                <motion.div
-                  className="preview-frame"
-                  initial={reduce ? false : { opacity: 0.85 }}
-                  animate={{ opacity: 1 }}
-                  transition={{ duration: 0.14, ease: EASE_OUT }}
-                >
-                  <ScreenshotImage {...screen} priority={active === 0} />
-                </motion.div>
-              )}
-            </div>
-          ))}
+          {screens.map((screen, index) => {
+            const isActive = screen.file === current.file;
+            return (
+              <div
+                key={screen.file}
+                role="tabpanel"
+                id={`screen-${screen.file}`}
+                aria-labelledby={`tab-${screen.file}`}
+                aria-hidden={!isActive}
+                tabIndex={isActive ? 0 : -1}
+                className={`transition-opacity duration-150 ease-out ${
+                  isActive
+                    ? "z-10 opacity-100"
+                    : "pointer-events-none z-0 opacity-0"
+                }`}
+              >
+                <div className="preview-frame">
+                  <ScreenshotImage {...screen} priority={index === 0} />
+                </div>
+              </div>
+            );
+          })}
         </div>
 
         <figcaption className="grid grid-cols-1 items-center gap-x-3 gap-y-2 px-1 pt-2 text-[0.85rem] text-muted min-[460px]:grid-cols-[minmax(0,1fr)_auto]">
@@ -735,6 +754,60 @@ function PlaylistExample() {
   );
 }
 
+function CopyPathField({
+  label,
+  value,
+}: {
+  label: string;
+  value: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  async function handleCopy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(true);
+    } catch {
+      // Ignore clipboard failures in restricted contexts.
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-1.5">
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="flex items-center justify-between gap-2 rounded-lg border border-rule/80 bg-field px-3 py-2">
+        <code className="min-w-0 break-words font-mono text-[0.74rem] leading-snug text-ink sm:text-[0.78rem]">
+          {value}
+        </code>
+        <button
+          type="button"
+          onClick={handleCopy}
+          aria-label={copied ? `Copied ${value}` : `Copy ${value}`}
+          className="inline-flex h-7 w-16 shrink-0 items-center justify-center gap-1 rounded-md border border-rule bg-surface text-[0.72rem] font-medium text-muted transition-colors hover:border-rose/50 hover:text-ink active:scale-[0.97]"
+        >
+          {copied ? (
+            <>
+              <Check aria-hidden="true" className="size-3.5 text-green" />
+              <span className="text-green">Copied</span>
+            </>
+          ) : (
+            <>
+              <Copy aria-hidden="true" className="size-3.5" />
+              <span>Copy</span>
+            </>
+          )}
+        </button>
+      </dd>
+    </div>
+  );
+}
+
 export default function App() {
   const reduce = useReducedMotion();
   const { version, releaseUrl } = useLatestRelease();
@@ -751,13 +824,13 @@ export default function App() {
             className="hero-copy"
             aria-labelledby="hero-title"
             data-preview-screen="music"
-            initial={reduce ? false : { opacity: 0, y: 8 }}
+            initial={reduce ? false : { opacity: 0.92, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.24, ease: EASE_OUT }}
+            transition={{ duration: 0.22, ease: EASE_OUT }}
           >
             <h1
               id="hero-title"
-              className="text-[clamp(2.5rem,4.7vw,4.5rem)] font-semibold leading-[1.05] tracking-[-0.04em] text-balance"
+              className="text-[clamp(2.35rem,4.4vw,4.15rem)] font-semibold leading-[1.06] tracking-[-0.03em] text-balance"
             >
               Save YouTube music and video on Windows
             </h1>
@@ -888,40 +961,45 @@ export default function App() {
                   Install or run portable
                 </h2>
                 <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                  <div className="rounded-xl border border-rule bg-surface p-4">
+                  <div className="flex min-w-0 flex-col rounded-xl border border-rule bg-surface p-4">
                     <div className="flex items-center gap-2 font-medium text-ink">
                       <Desktop aria-hidden="true" className="text-rose" />
-                      Per-user Installer
+                      <span>Per-user Installer</span>
                     </div>
-                    <p className="mt-2 text-sm text-muted">
-                      Installs into{" "}
-                      <code className="text-ink">
-                        %LOCALAPPDATA%\Programs\YT Rust Downloader
-                      </code>{" "}
-                      (full path shown in setup; recommended default) without
-                      admin rights, registers Start Menu shortcuts and Windows
-                      Installed apps, includes a native{" "}
-                      <code className="text-ink">unins000.exe</code>{" "}
-                      uninstaller, and auto-updates in place while settings stay
-                      in{" "}
-                      <code className="text-ink">
-                        %LOCALAPPDATA%\YT Rust Downloader
-                      </code>
-                      .
+                    <p className="mt-1 text-xs font-medium text-rose">
+                      Recommended · No admin required
+                    </p>
+                    <p className="mt-2 text-sm leading-relaxed text-muted">
+                      Adds Start Menu shortcuts, native{" "}
+                      <code className="text-ink">unins000.exe</code>, and silent
+                      in-place auto-updates.
                     </p>
                   </div>
-                  <div className="rounded-xl border border-rule bg-surface p-4">
+                  <div className="flex min-w-0 flex-col rounded-xl border border-rule bg-surface p-4">
                     <div className="flex items-center gap-2 font-medium text-ink">
                       <ShieldCheck aria-hidden="true" className="text-rose" />
-                      Portable EXE
+                      <span>Portable EXE</span>
                     </div>
-                    <p className="mt-2 text-sm text-muted">
-                      Single self-contained executable you can launch from any
-                      folder or drive with SHA-256 verified self-updates and
-                      one-click external tool setup.
+                    <p className="mt-1 text-xs font-medium text-muted">
+                      Zero install · Run anywhere
+                    </p>
+                    <p className="mt-2 text-sm leading-relaxed text-muted">
+                      Single self-contained executable with SHA-256 self-updates
+                      and one-click tool setup.
                     </p>
                   </div>
                 </div>
+
+                <dl className="mt-3 space-y-3 rounded-xl border border-rule bg-surface p-4">
+                  <CopyPathField
+                    label="Default app install (shown in Setup & reused by auto-updates)"
+                    value="%LOCALAPPDATA%\Programs\YT Rust Downloader"
+                  />
+                  <CopyPathField
+                    label="Settings, registry & app-managed tools"
+                    value="%LOCALAPPDATA%\YT Rust Downloader"
+                  />
+                </dl>
 
                 <ol className="my-5 list-decimal space-y-2 ps-6 text-base text-muted">
                   <li>
@@ -1050,8 +1128,8 @@ export default function App() {
             </div>
           </dl>
           <p className="mt-3.5 text-[0.82rem] text-muted tabular-nums">
-            Measured on Windows 10 Build 19045 x64 with v{BUILD_VERSION}, 12
-            seconds after launch with no active download. Executable size
+            Measured on Windows 10 Build 19045 x64 (v{BUILD_VERSION} baseline),
+            12 seconds after launch with no active download. Executable size
             excludes external tools.
           </p>
         </section>
@@ -1085,13 +1163,13 @@ export default function App() {
         </span>
         <a
           href={REPO + "/blob/main/LICENSE"}
-          className="transition-colors hover:text-rose"
+          className="inline-flex min-h-9 items-center transition-colors hover:text-rose"
         >
           MIT license
         </a>
         <a
           href={REPO + "/blob/main/guide/THIRD_PARTY.md"}
-          className="transition-colors hover:text-rose"
+          className="inline-flex min-h-9 items-center transition-colors hover:text-rose"
         >
           Third-party notices
         </a>

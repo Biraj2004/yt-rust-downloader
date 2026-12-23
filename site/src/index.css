@@ -34,6 +34,17 @@
     color: var(--color-ink);
     line-height: 1.6;
     scrollbar-gutter: stable;
+    scrollbar-color: var(--color-rule) var(--color-canvas);
+    scrollbar-width: thin;
+  }
+
+  ::selection {
+    background: var(--color-rose-bg);
+    color: var(--color-ink);
+  }
+
+  a {
+    text-underline-offset: 4px;
   }
 
   :root:has(.viewer[open]) {
