@@ -15,80 +15,220 @@ import { List } from "@phosphor-icons/react/dist/csr/List";
 import { MagnifyingGlassMinus } from "@phosphor-icons/react/dist/csr/MagnifyingGlassMinus";
 import { MagnifyingGlassPlus } from "@phosphor-icons/react/dist/csr/MagnifyingGlassPlus";
 import { MusicNote } from "@phosphor-icons/react/dist/csr/MusicNote";
+import { ShieldCheck } from "@phosphor-icons/react/dist/csr/ShieldCheck";
 import { SlidersHorizontal } from "@phosphor-icons/react/dist/csr/SlidersHorizontal";
+import { Sparkle } from "@phosphor-icons/react/dist/csr/Sparkle";
 import { X } from "@phosphor-icons/react/dist/csr/X";
 import { MotionConfig, motion, useReducedMotion } from "motion/react";
 
 const REPO = "https://github.com/Biraj2004/yt-rust-downloader";
 const GUIDE = REPO + "/blob/main/guide/USAGE.md";
+const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 
 const screens = [
-  { name: "Music", icon: MusicNote, file: "music", description: "MP3 extraction with optional tags and square cover art. Choose a folder and a naming preset." },
-  { name: "Video", icon: FilmStrip, file: "video", description: "Choose MKV or MP4, a resolution limit, and whether to embed captions." },
-  { name: "Tools", icon: SlidersHorizontal, file: "tools", description: "See which binaries are active, recheck PATH, and update app-managed copies." },
-  { name: "About", icon: Info, file: "about", description: "Find the release version, project links, and the people and tools behind the app." },
+  {
+    name: "Music",
+    icon: MusicNote,
+    file: "music",
+    description:
+      "MP3 VBR 0 extraction with optional tags and square cover art, saved to media-only folders.",
+  },
+  {
+    name: "Video",
+    icon: FilmStrip,
+    file: "video",
+    description:
+      "MKV or MP4 up to 4K or best available, with stream copy or H.265 and optional captions.",
+  },
+  {
+    name: "Tools",
+    icon: SlidersHorizontal,
+    file: "tools",
+    description:
+      "Inspect PATH engines, add managed tools to Windows User PATH, and verify SHA-256 checksums.",
+  },
+  {
+    name: "About",
+    icon: Info,
+    file: "about",
+    description:
+      "Release details, verified in-app updates, local registry metrics, and open-source credits.",
+  },
 ];
 const screenshotSize = { width: 1488, height: 903 };
 
-function ScreenshotImage({ file, name, priority = false }: {
+function ScreenshotImage({
+  file,
+  name,
+  priority = false,
+}: {
   file: string;
   name: string;
   priority?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
-  if (failed) return <p className="preview-error" role="status">The {name} screenshot couldn’t load.</p>;
-  return <img className="app-shot" src={`assets/preview-${file}.webp`}
-    {...screenshotSize} alt={`YT Rust Downloader ${name} screen`}
-    fetchPriority={priority ? "high" : "auto"} decoding="async" onError={() => setFailed(true)} />;
+  if (failed) {
+    return (
+      <p className="p-3 text-center text-sm text-muted" role="status">
+        The {name} screenshot couldn’t load.
+      </p>
+    );
+  }
+  return (
+    <img
+      className="app-shot"
+      src={`assets/preview-${file}.webp`}
+      {...screenshotSize}
+      alt={`YT Rust Downloader ${name} screen`}
+      fetchPriority={priority ? "high" : "auto"}
+      decoding="async"
+      onError={() => setFailed(true)}
+    />
+  );
 }
 
 const matrix = [
   ["Output", "MP3 with VBR quality 0", "MKV or MP4"],
-  ["Controls", "Title or title and artist", "720p, 1080p, 4K or best available"],
-  ["Metadata", "Optional tags and square cover art", "Optional tags, chapters, thumbnail, and captions"],
-  ["Video codec", "—", "Stream copy or H.265 encode"],
-  ["Save location", "Remembered Music folder", "Remembered Video folder"],
+  ["Controls", "Title – Artist or Title only", "720p, 1080p, 4K, or best available"],
+  [
+    "Metadata",
+    "Optional ID3 tags & square cover art",
+    "Optional tags, chapters, thumbnail & captions",
+  ],
+  ["Video codec", "—", "Auto stream copy or H.265 (HEVC)"],
+  [
+    "Folder hygiene",
+    "Media-only folders · C: drive log registry",
+    "Media-only folders · C: drive log registry",
+  ],
 ];
 
 const credits = [
   ["Biraj Sarkar", "Creator and maintainer", "https://github.com/Biraj2004"],
-  ["ytm-rs", "Native Rust interface and site inspiration", "https://github.com/grapedjuice/ytm-rs"],
-  ["Seal", "Audio/video workflow inspiration", "https://github.com/JunkFood02/Seal"],
-  ["simple-ytmusic-downloader", "Original project by Biraj", "https://github.com/Biraj2004/simple-ytmusic-downloader"],
-  ["yt-dlp", "Retrieval and post-processing pipeline", "https://github.com/yt-dlp/yt-dlp"],
-  ["FFmpeg / FFprobe", "Inspect, convert, and remux media", "https://ffmpeg.org/"],
-  ["Gyan Doshi", "Managed Windows FFmpeg builds", "https://www.gyan.dev/ffmpeg/builds/"],
+  [
+    "ytm-rs",
+    "Native Rust interface and site inspiration",
+    "https://github.com/grapedjuice/ytm-rs",
+  ],
+  [
+    "Seal",
+    "Audio/video workflow inspiration",
+    "https://github.com/JunkFood02/Seal",
+  ],
+  [
+    "simple-ytmusic-downloader",
+    "Original project by Biraj",
+    "https://github.com/Biraj2004/simple-ytmusic-downloader",
+  ],
+  [
+    "yt-dlp",
+    "Retrieval and post-processing pipeline",
+    "https://github.com/yt-dlp/yt-dlp",
+  ],
+  [
+    "FFmpeg / FFprobe",
+    "Inspect, convert, and remux media",
+    "https://ffmpeg.org/",
+  ],
+  [
+    "Gyan Doshi",
+    "Managed Windows FFmpeg builds",
+    "https://www.gyan.dev/ffmpeg/builds/",
+  ],
   ["Deno", "JavaScript runtime for YouTube extraction", "https://deno.com/"],
   ["egui / eframe", "Native desktop UI", "https://github.com/emilk/egui"],
-  ["Motion", "Screenshot transition", "https://motion.dev/"],
-  ["React Bits", "Fade Content animation reference", "https://reactbits.dev/"],
+  ["Inno Setup", "Per-user Windows installer & unins000.exe", "https://jrsoftware.org/inno-setup/"],
+  ["Motion", "UI & screenshot transitions", "https://motion.dev/"],
 ];
 
-function ReleaseLink() {
-  return <a className="button primary" href={REPO + "/releases"}><DownloadSimple aria-hidden="true" />View Windows releases</a>;
+function ReleaseLink({ label = "Download for Windows" }: { label?: string }) {
+  return (
+    <a
+      className="inline-flex min-h-11 w-fit items-center justify-center gap-2 rounded-lg bg-rose px-4 py-2 text-[0.91rem] font-semibold text-[#2c1820] transition-[background-color,transform] duration-150 ease-out hover:bg-rose-hover active:scale-[0.97]"
+      href={REPO + "/releases/latest"}
+    >
+      <DownloadSimple aria-hidden="true" />
+      {label}
+    </a>
+  );
 }
 
 function Navigation() {
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLButtonElement>(null);
   return (
-    <header className="site-header" onKeyDown={(event) => {
-      if (event.key === "Escape" && open) { setOpen(false); menu.current?.focus(); }
-    }}>
-      <div className="shell header-inner">
-        <a className="brand" href="./"><img src="assets/icon.svg" alt="" width="35" height="35" />YT Rust Downloader</a>
-        <button ref={menu} className="menu-toggle" aria-controls="site-nav" aria-expanded={open}
-          aria-label={open ? "Close menu" : "Open menu"} onClick={(event) => {
+    <header
+      className="border-b border-rule bg-rail"
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          setOpen(false);
+          menu.current?.focus();
+        }
+      }}
+    >
+      <div className="shell relative flex min-h-16 items-center justify-between gap-6">
+        <a
+          className="flex items-center gap-2.5 font-semibold leading-snug text-ink transition-colors hover:text-rose"
+          href="./"
+        >
+          <img
+            src="assets/icon.svg"
+            alt=""
+            width="34"
+            height="34"
+            className="flex-none"
+          />
+          YT Rust Downloader
+        </a>
+        <button
+          ref={menu}
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg border border-rule bg-surface text-ink md:hidden"
+          aria-controls="site-nav"
+          aria-expanded={open}
+          aria-label={open ? "Close menu" : "Open menu"}
+          onClick={(event) => {
             event.currentTarget.focus({ preventScroll: true });
             setOpen((value) => !value);
-          }}>
+          }}
+        >
           {open ? <X aria-hidden="true" /> : <List aria-hidden="true" />}
         </button>
-        <nav id="site-nav" aria-label="Main" className={open ? "nav-links open" : "nav-links"}>
-          <a href="#features" onClick={() => setOpen(false)}>Features</a>
-          <a href="#workflow" onClick={() => setOpen(false)}>Workflow</a>
-          <a href="#setup" onClick={() => setOpen(false)}>Setup</a>
-          <a href={REPO}><GithubLogo aria-hidden="true" /> GitHub</a>
+        <nav
+          id="site-nav"
+          aria-label="Main"
+          className={
+            open
+              ? "absolute top-full right-0 z-30 grid w-[min(100%,260px)] gap-0.5 rounded-b-xl border border-rule bg-rail p-2 md:static md:flex md:w-auto md:items-center md:gap-7 md:border-0 md:bg-transparent md:p-0"
+              : "hidden md:flex md:items-center md:gap-7"
+          }
+        >
+          <a
+            href="#features"
+            onClick={() => setOpen(false)}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-muted transition-colors hover:text-rose md:px-0"
+          >
+            Features
+          </a>
+          <a
+            href="#workflow"
+            onClick={() => setOpen(false)}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-muted transition-colors hover:text-rose md:px-0"
+          >
+            Clean folders
+          </a>
+          <a
+            href="#setup"
+            onClick={() => setOpen(false)}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-muted transition-colors hover:text-rose md:px-0"
+          >
+            Install
+          </a>
+          <a
+            href={REPO}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3 text-muted transition-colors hover:text-rose md:px-0"
+          >
+            <GithubLogo aria-hidden="true" /> GitHub
+          </a>
         </nav>
       </div>
     </header>
@@ -107,15 +247,21 @@ function ScreenshotPreview() {
   const closeButton = useRef<HTMLButtonElement>(null);
   const current = screens[active];
 
-  const adjacent = (index: number, step: number) => (index + step + screens.length) % screens.length;
+  const adjacent = (index: number, step: number) =>
+    (index + step + screens.length) % screens.length;
 
   useEffect(() => {
-    const sections = [...document.querySelectorAll<HTMLElement>("[data-preview-screen]")];
+    const sections = [
+      ...document.querySelectorAll<HTMLElement>("[data-preview-screen]"),
+    ];
     const figure = preview.current;
     const showcase = figure?.closest<HTMLElement>(".showcase");
     const sizeObserver = new ResizeObserver(() => {
       if (figure && showcase) {
-        showcase.style.setProperty("--gallery-height", `${figure.getBoundingClientRect().height}px`);
+        showcase.style.setProperty(
+          "--gallery-height",
+          `${figure.getBoundingClientRect().height}px`
+        );
       }
     });
     if (figure) sizeObserver.observe(figure);
@@ -132,7 +278,9 @@ function ScreenshotPreview() {
       }
       if (section === previous) return;
       previous = section;
-      const next = screens.findIndex((screen) => screen.file === section?.dataset.previewScreen);
+      const next = screens.findIndex(
+        (screen) => screen.file === section?.dataset.previewScreen
+      );
       setActive(next < 0 ? 0 : next);
     }
     function schedule() {
@@ -152,11 +300,20 @@ function ScreenshotPreview() {
   function moveTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     let next: number;
     switch (event.key) {
-      case "ArrowRight": next = adjacent(index, 1); break;
-      case "ArrowLeft": next = adjacent(index, -1); break;
-      case "Home": next = 0; break;
-      case "End": next = screens.length - 1; break;
-      default: return;
+      case "ArrowRight":
+        next = adjacent(index, 1);
+        break;
+      case "ArrowLeft":
+        next = adjacent(index, -1);
+        break;
+      case "Home":
+        next = 0;
+        break;
+      case "End":
+        next = screens.length - 1;
+        break;
+      default:
+        return;
     }
     event.preventDefault();
     setActive(next);
@@ -170,185 +327,671 @@ function ScreenshotPreview() {
 
   return (
     <>
-    <figure ref={preview} className="preview">
-      <div className="preview-tabs" role="tablist" aria-label="Windows app screens">
-        {screens.map(({ name, icon: Icon, file }, i) => (
-          <button key={file} ref={(element) => { tabs.current[i] = element; }}
-            id={`tab-${file}`} type="button" role="tab" aria-selected={i === active}
-            aria-controls={`screen-${file}`} tabIndex={i === active ? 0 : -1}
-            onClick={() => setActive(i)} onKeyDown={(event) => moveTab(event, i)}>
-            <Icon aria-hidden="true" />{name}
-          </button>
-        ))}
-      </div>
-      <div className="preview-stage">
-      {screens.map((screen) => (
-        <div key={screen.file} role="tabpanel" id={`screen-${screen.file}`} aria-labelledby={`tab-${screen.file}`}
-          hidden={screen.file !== current.file} tabIndex={screen.file === current.file ? 0 : -1}>
-          {screen.file === current.file && (
-            <motion.div className="preview-frame" initial={reduce ? false : { opacity: 0.72 }}
-              animate={{ opacity: 1 }} transition={{ duration: 0.12 }}>
-              <ScreenshotImage {...screen} priority={active === 0} />
-            </motion.div>
-          )}
+      <figure
+        ref={preview}
+        className="min-w-0 rounded-2xl border border-rule bg-rail p-2"
+      >
+        <div
+          className="mb-2 grid grid-cols-4 gap-1"
+          role="tablist"
+          aria-label="Windows app screens"
+        >
+          {screens.map(({ name, icon: Icon, file }, i) => {
+            const selected = i === active;
+            return (
+              <button
+                key={file}
+                ref={(element) => {
+                  tabs.current[i] = element;
+                }}
+                id={`tab-${file}`}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-controls={`screen-${file}`}
+                tabIndex={selected ? 0 : -1}
+                onClick={() => setActive(i)}
+                onKeyDown={(event) => moveTab(event, i)}
+                className={`relative inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg text-[0.86rem] font-medium transition-colors duration-150 ${
+                  selected
+                    ? "text-rose-hover"
+                    : "text-muted hover:bg-surface hover:text-ink"
+                }`}
+              >
+                {selected && (
+                  <motion.span
+                    layoutId="preview-tab-pill"
+                    transition={{ duration: 0.18, ease: EASE_OUT }}
+                    className="absolute inset-0 rounded-lg border border-rose/40 bg-rose-bg"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative z-10 inline-flex items-center gap-1.5">
+                  <Icon aria-hidden="true" className="max-[380px]:hidden" />
+                  {name}
+                </span>
+              </button>
+            );
+          })}
         </div>
-      ))}
-      </div>
-      <figcaption>
-        <div className="preview-captions" aria-live="polite">
+
+        <div className="preview-stage">
           {screens.map((screen) => (
-            <span key={screen.file} aria-hidden={screen.file !== current.file}>
-              {screen.description}
-            </span>
+            <div
+              key={screen.file}
+              role="tabpanel"
+              id={`screen-${screen.file}`}
+              aria-labelledby={`tab-${screen.file}`}
+              hidden={screen.file !== current.file}
+              tabIndex={screen.file === current.file ? 0 : -1}
+            >
+              {screen.file === current.file && (
+                <motion.div
+                  className="preview-frame"
+                  initial={reduce ? false : { opacity: 0.72 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.14, ease: EASE_OUT }}
+                >
+                  <ScreenshotImage {...screen} priority={active === 0} />
+                </motion.div>
+              )}
+            </div>
           ))}
         </div>
-        <button ref={opener} type="button" className="preview-expand" aria-haspopup="dialog"
-          aria-controls="screenshot-viewer" onClick={() => {
-            dialog.current?.showModal();
-            setViewing(true);
-            closeButton.current?.focus({ preventScroll: true });
-          }}>
-          <ArrowsOut aria-hidden="true" /> Fullscreen
-        </button>
-      </figcaption>
-    </figure>
-    <dialog ref={dialog} id="screenshot-viewer" className="viewer" aria-labelledby="viewer-title"
-      onClose={() => {
-        setViewing(false);
-        setZoomed(false);
-        opener.current?.focus({ preventScroll: true });
-      }}
-      onKeyDown={(event) => {
-        if ((zoomed && event.target instanceof HTMLElement && event.target.matches(".viewer-stage"))
-          || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
-        event.preventDefault();
-        selectInViewer(event.key === "ArrowLeft" ? -1 : 1);
-      }}>
-      <header className="viewer-toolbar">
-        <h2 id="viewer-title" aria-live="polite">{current.name}<span>{active + 1} / {screens.length}</span></h2>
-        <div className="viewer-actions">
-          <button type="button" aria-label="Previous screenshot" title="Previous screenshot"
-            onClick={() => selectInViewer(-1)}><CaretLeft aria-hidden="true" /></button>
-          <button type="button" aria-label="Next screenshot" title="Next screenshot"
-            onClick={() => selectInViewer(1)}><CaretRight aria-hidden="true" /></button>
-          <button type="button" aria-label="Actual size" title={zoomed ? "Fit to screen" : "Actual size"}
-            aria-pressed={zoomed} onClick={() => setZoomed(!zoomed)}>
-            {zoomed ? <MagnifyingGlassMinus aria-hidden="true" /> : <MagnifyingGlassPlus aria-hidden="true" />}
+
+        <figcaption className="grid grid-cols-1 items-center gap-x-3 gap-y-2 px-1 pt-2 text-[0.85rem] text-muted min-[460px]:grid-cols-[minmax(0,1fr)_auto]">
+          <div className="preview-captions" aria-live="polite">
+            {screens.map((screen) => (
+              <span
+                key={screen.file}
+                aria-hidden={screen.file !== current.file}
+              >
+                {screen.description}
+              </span>
+            ))}
+          </div>
+          <button
+            ref={opener}
+            type="button"
+            className="inline-flex min-h-11 items-center justify-center gap-2 justify-self-end whitespace-nowrap rounded-lg border border-rule bg-surface px-3 font-semibold text-ink transition-[background-color,border-color,color,transform] duration-150 hover:border-rose hover:bg-rose-bg hover:text-rose-hover active:scale-[0.97]"
+            aria-haspopup="dialog"
+            aria-controls="screenshot-viewer"
+            onClick={() => {
+              dialog.current?.showModal();
+              setViewing(true);
+              closeButton.current?.focus({ preventScroll: true });
+            }}
+          >
+            <ArrowsOut aria-hidden="true" /> Fullscreen
           </button>
-          <button ref={closeButton} type="button" aria-label="Close screenshot viewer" title="Close screenshot viewer"
-            onClick={() => dialog.current?.close()}><X aria-hidden="true" /></button>
+        </figcaption>
+      </figure>
+
+      <dialog
+        ref={dialog}
+        id="screenshot-viewer"
+        className="viewer"
+        aria-labelledby="viewer-title"
+        onClose={() => {
+          setViewing(false);
+          setZoomed(false);
+          opener.current?.focus({ preventScroll: true });
+        }}
+        onKeyDown={(event) => {
+          if (
+            (zoomed &&
+              event.target instanceof HTMLElement &&
+              event.target.matches(".viewer-stage")) ||
+            (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+          )
+            return;
+          event.preventDefault();
+          selectInViewer(event.key === "ArrowLeft" ? -1 : 1);
+        }}
+      >
+        <header className="flex items-center justify-between gap-2 border-b border-rule bg-rail px-3 py-2">
+          <h2
+            id="viewer-title"
+            aria-live="polite"
+            className="flex items-baseline gap-2 whitespace-nowrap text-base font-semibold"
+          >
+            {current.name}
+            <span className="text-xs font-normal text-muted tabular-nums">
+              {active + 1} / {screens.length}
+            </span>
+          </h2>
+          <div className="flex gap-1">
+            {[
+              {
+                label: "Previous screenshot",
+                onClick: () => selectInViewer(-1),
+                icon: <CaretLeft aria-hidden="true" />,
+              },
+              {
+                label: "Next screenshot",
+                onClick: () => selectInViewer(1),
+                icon: <CaretRight aria-hidden="true" />,
+              },
+            ].map((btn) => (
+              <button
+                key={btn.label}
+                type="button"
+                aria-label={btn.label}
+                title={btn.label}
+                onClick={btn.onClick}
+                className="inline-flex min-h-11 w-11 items-center justify-center rounded-lg border border-rule bg-surface text-ink transition-colors hover:border-rose hover:bg-rose-bg hover:text-rose-hover"
+              >
+                {btn.icon}
+              </button>
+            ))}
+            <button
+              type="button"
+              aria-label="Actual size"
+              title={zoomed ? "Fit to screen" : "Actual size"}
+              aria-pressed={zoomed}
+              onClick={() => setZoomed(!zoomed)}
+              className={`inline-flex min-h-11 w-11 items-center justify-center rounded-lg border transition-colors ${
+                zoomed
+                  ? "border-rose bg-rose-bg text-rose-hover"
+                  : "border-rule bg-surface text-ink hover:border-rose hover:bg-rose-bg hover:text-rose-hover"
+              }`}
+            >
+              {zoomed ? (
+                <MagnifyingGlassMinus aria-hidden="true" />
+              ) : (
+                <MagnifyingGlassPlus aria-hidden="true" />
+              )}
+            </button>
+            <button
+              ref={closeButton}
+              type="button"
+              aria-label="Close screenshot viewer"
+              title="Close screenshot viewer"
+              onClick={() => dialog.current?.close()}
+              className="ms-1 inline-flex min-h-11 w-11 items-center justify-center rounded-lg border border-rule bg-surface text-ink transition-colors hover:border-rose hover:bg-rose-bg hover:text-rose-hover"
+            >
+              <X aria-hidden="true" />
+            </button>
+          </div>
+        </header>
+        <div
+          className={zoomed ? "viewer-stage zoomed" : "viewer-stage"}
+          tabIndex={zoomed ? 0 : -1}
+          role="region"
+          aria-label={
+            zoomed
+              ? "Screenshot at actual size. Scroll to pan."
+              : "Screenshot"
+          }
+          onClick={(event) => {
+            if (!zoomed && event.target === event.currentTarget)
+              dialog.current?.close();
+          }}
+        >
+          {viewing && <ScreenshotImage key={current.file} {...current} />}
         </div>
-      </header>
-      <div className={zoomed ? "viewer-stage zoomed" : "viewer-stage"} tabIndex={zoomed ? 0 : -1}
-        role="region" aria-label={zoomed ? "Screenshot at actual size. Scroll to pan." : "Screenshot"}
-        onClick={(event) => {
-          if (!zoomed && event.target === event.currentTarget) dialog.current?.close();
-        }}>
-        {viewing && <ScreenshotImage key={current.file} {...current} />}
-      </div>
-    </dialog>
+      </dialog>
     </>
   );
 }
 
 function PlaylistExample() {
   const [stage, setStage] = useState(0);
-  const remaining = stage === 1 ? 50 : 0;
-  const saved = stage === 2 ? 50 : stage === 0 ? 100 : 0;
-  const complete = stage !== 1;
+  const stages = [
+    {
+      title: "Initial download complete",
+      trackPct: 100,
+      playlistPct: 100,
+      done: 100,
+      total: 100,
+      onDisk: 100,
+      remaining: 0,
+      saved: "100 newly saved",
+      registrySize: "4.6 KiB",
+      button: "Simulate playlist growth",
+    },
+    {
+      title: "Downloading item 118 / 150",
+      trackPct: 64,
+      playlistPct: 78,
+      done: 117,
+      total: 150,
+      onDisk: 100,
+      remaining: 33,
+      saved: "17 saved · 100 skipped",
+      registrySize: "5.4 KiB",
+      button: "Finish playlist refresh",
+    },
+    {
+      title: "Playlist refresh complete",
+      trackPct: 100,
+      playlistPct: 100,
+      done: 150,
+      total: 150,
+      onDisk: 150,
+      remaining: 0,
+      saved: "50 newly saved",
+      registrySize: "6.9 KiB",
+      button: "Start over",
+    },
+  ];
+  const s = stages[stage];
 
   return (
-    <div className="playlist-example">
-      <div className="example-top"><FolderOpen aria-hidden="true" /><strong>Weekend playlist</strong><span>Example</span></div>
-      <div className="example-content" aria-live="polite">
-        <p className="example-title">{["Initial download complete", "Playlist grew to 150 tracks", "Playlist refresh complete"][stage]}</p>
-        <progress aria-label="Playlist progress" value={stage === 0 ? 100 : stage === 1 ? 100 : 150} max={stage === 0 ? 100 : 150} />
-        <dl className="example-counts">
-          <div><dt>Already on disk</dt><dd>{stage > 0 ? 100 : 0}</dd></div>
-          <div><dt>Left to download</dt><dd>{remaining}</dd></div>
-          <div><dt>New files</dt><dd>{saved} newly saved</dd></div>
+    <div className="mt-6 rounded-xl border border-rule bg-rail p-4">
+      <div className="flex flex-wrap items-center gap-2 border-b border-rule pb-3">
+        <FolderOpen aria-hidden="true" className="text-rose" />
+        <strong className="text-ink">Weekend playlist</strong>
+        <span className="rounded border border-green/40 bg-green-bg px-2 py-0.5 text-xs font-semibold text-green">
+          Media-only folder
+        </span>
+        <span className="ms-auto text-xs text-muted tabular-nums">
+          C: registry · {s.registrySize}
+        </span>
+      </div>
+
+      <div className="space-y-3 py-3.5" aria-live="polite">
+        <p className="font-semibold text-ink">{s.title}</p>
+
+        {/* Track progress bar — crisp tabular readout beside bar (zero white-on-pink text) */}
+        <div className="flex items-center gap-3">
+          <div className="h-2 flex-1 overflow-hidden rounded-full border border-rule bg-field">
+            <motion.div
+              className="h-full rounded-full bg-rose"
+              initial={false}
+              animate={{ width: `${s.trackPct}%` }}
+              transition={{ duration: 0.28, ease: EASE_OUT }}
+            />
+          </div>
+          <span className="w-11 text-right text-xs font-semibold text-rose tabular-nums">
+            {s.trackPct}%
+          </span>
+        </div>
+
+        {/* Overall playlist progress bar */}
+        <div className="flex items-center gap-3">
+          <div className="h-1.5 flex-1 overflow-hidden rounded-full border border-rule bg-field">
+            <motion.div
+              className="h-full rounded-full bg-rose/75"
+              initial={false}
+              animate={{ width: `${s.playlistPct}%` }}
+              transition={{ duration: 0.28, ease: EASE_OUT }}
+            />
+          </div>
+          <span className="min-w-28 text-right text-xs text-muted tabular-nums">
+            Playlist {s.playlistPct}% ({s.done} / {s.total})
+          </span>
+        </div>
+
+        <dl className="grid grid-cols-3 gap-2 pt-1 text-[0.84rem] max-[460px]:text-xs">
+          <div>
+            <dt className="text-muted">Already on disk</dt>
+            <dd className="font-medium text-ink tabular-nums">{s.onDisk}</dd>
+          </div>
+          <div>
+            <dt className="text-muted">Remaining</dt>
+            <dd className="font-medium text-ink tabular-nums">{s.remaining}</dd>
+          </div>
+          <div>
+            <dt className="text-muted">Session</dt>
+            <dd className="font-medium text-ink tabular-nums">{s.saved}</dd>
+          </div>
         </dl>
       </div>
-      <button className="button secondary" type="button" onClick={() => setStage((stage + 1) % 3)}>
-        {["Rerun playlist", "Finish download", "Start over"][stage]}
-        {complete ? <ArrowDownRight aria-hidden="true" /> : <Check aria-hidden="true" />}
+
+      <button
+        className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-rule bg-surface px-3.5 py-2 text-sm font-semibold text-ink transition-[border-color,color,transform] duration-150 hover:border-rose hover:text-rose active:scale-[0.97]"
+        type="button"
+        onClick={() => setStage((stage + 1) % stages.length)}
+      >
+        {s.button}
+        {stage === 1 ? (
+          <Check aria-hidden="true" />
+        ) : (
+          <ArrowDownRight aria-hidden="true" />
+        )}
       </button>
     </div>
   );
 }
 
 export default function App() {
+  const reduce = useReducedMotion();
+
   return (
     <MotionConfig reducedMotion="user">
-      <a className="skip-link" href="#main">Skip to content</a>
+      <a className="skip-link" href="#main">
+        Skip to content
+      </a>
       <Navigation />
       <main id="main">
         <div className="shell showcase">
-          <section className="hero-copy" aria-labelledby="hero-title" data-preview-screen="music">
-            <h1 id="hero-title">Save YouTube music and video on Windows.</h1>
-            <p>Download a single link or refresh an entire playlist. Save MP3, MKV, or MP4 to folders you choose.</p>
-            <div className="actions"><ReleaseLink /><a className="button ghost" href="#features">Explore features <ArrowDown aria-hidden="true" /></a></div>
-            <p className="platform">Portable EXE · Windows 10 and 11 x64 · MIT licensed</p>
-          </section>
-          <div className="showcase-gallery"><ScreenshotPreview /></div>
+          <motion.section
+            className="hero-copy"
+            aria-labelledby="hero-title"
+            data-preview-screen="music"
+            initial={reduce ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.28, ease: EASE_OUT }}
+          >
+            <h1
+              id="hero-title"
+              className="text-[clamp(2.5rem,4.7vw,4.5rem)] font-semibold leading-[1.05] tracking-[-0.04em] text-balance"
+            >
+              Save YouTube music and video on Windows.
+            </h1>
+            <p className="mt-5 max-w-[46ch] text-[clamp(1rem,1.4vw,1.16rem)] text-muted">
+              Download a single track or sync an entire playlist as MP3, MKV, or
+              MP4. Keep your media folders spotless while tracking lives in a
+              tiny C: drive log registry.
+            </p>
+            <div className="my-6 flex flex-wrap items-center gap-3">
+              <ReleaseLink />
+              <a
+                className="inline-flex min-h-11 items-center gap-2 rounded-lg px-3.5 py-2 text-[0.91rem] font-semibold text-ink transition-colors hover:bg-surface hover:text-rose"
+                href="#features"
+              >
+                Explore features <ArrowDown aria-hidden="true" />
+              </a>
+            </div>
+            <p className="text-[0.83rem] text-muted">
+              Per-user Setup (with native unins000.exe) &amp; Portable EXE ·
+              Windows 10 &amp; 11 x64 · MIT licensed
+            </p>
+          </motion.section>
+
+          <div className="showcase-gallery">
+            <ScreenshotPreview />
+          </div>
+
           <div className="showcase-sections">
-        <section id="features" className="section" data-preview-screen="video">
-          <h2>Choose what to save.</h2>
-          <p className="section-intro">Both modes support single links and playlists. Music and Video remember their own folders.</p>
-          <table className="matrix">
-            <thead><tr><th scope="col">Option</th><th scope="col"><MusicNote aria-hidden="true" /> Music</th><th scope="col"><FilmStrip aria-hidden="true" /> Video</th></tr></thead>
-            <tbody>{matrix.map(([option, music, video]) => <tr key={option}><th scope="row">{option}</th><td>{music}</td><td>{video}</td></tr>)}</tbody>
-          </table>
-        </section>
+            <section
+              id="features"
+              className="border-b border-rule"
+              data-preview-screen="video"
+            >
+              <h2 className="text-[clamp(1.9rem,3.3vw,3.1rem)] font-semibold leading-[1.06] tracking-[-0.035em] text-balance">
+                Choose what to save.
+              </h2>
+              <p className="mt-3.5 mb-5 max-w-[64ch] text-muted">
+                Both modes support single links and playlists. Music and Video
+                remember separate destination folders and embed clean artwork
+                and tags by default.
+              </p>
+              <table className="w-full table-fixed border-collapse text-start">
+                <thead>
+                  <tr>
+                    <th
+                      scope="col"
+                      className="w-[24%] border-b border-rule bg-surface p-3.5 text-start font-semibold text-ink max-[680px]:p-2 max-[680px]:text-xs"
+                    >
+                      Option
+                    </th>
+                    <th
+                      scope="col"
+                      className="border-b border-rule bg-surface p-3.5 text-start font-semibold text-ink max-[680px]:p-2 max-[680px]:text-xs"
+                    >
+                      <MusicNote
+                        aria-hidden="true"
+                        className="me-1.5 inline-block align-[-0.16em] max-[680px]:hidden"
+                      />
+                      Music
+                    </th>
+                    <th
+                      scope="col"
+                      className="border-b border-rule bg-surface p-3.5 text-start font-semibold text-ink max-[680px]:p-2 max-[680px]:text-xs"
+                    >
+                      <FilmStrip
+                        aria-hidden="true"
+                        className="me-1.5 inline-block align-[-0.16em] max-[680px]:hidden"
+                      />
+                      Video
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {matrix.map(([option, music, video]) => (
+                    <tr key={option}>
+                      <th
+                        scope="row"
+                        className="border-b border-rule p-3.5 text-start align-top font-medium text-ink max-[680px]:p-2 max-[680px]:text-xs"
+                      >
+                        {option}
+                      </th>
+                      <td className="border-b border-rule p-3.5 text-start align-top text-muted max-[680px]:p-2 max-[680px]:text-xs">
+                        {music}
+                      </td>
+                      <td className="border-b border-rule p-3.5 text-start align-top text-muted max-[680px]:p-2 max-[680px]:text-xs">
+                        {video}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
 
-        <section id="workflow" className="section" data-preview-screen="music">
-          <div>
-            <h2>Pick up where you left off.</h2>
-            <p className="section-intro">Run a playlist again and the app checks the existing files by YouTube ID. If a 100-track playlist grows to 150, it can keep the 100 you saved and fetch the 50 additions.</p>
-            <p>See the current transfer and the playlist progress separately. Existing media stays in the playlist folder when entries disappear from YouTube.</p>
-          </div>
-          <PlaylistExample />
-        </section>
+            <section
+              id="workflow"
+              className="border-b border-rule"
+              data-preview-screen="music"
+            >
+              <div>
+                <h2 className="text-[clamp(1.9rem,3.3vw,3.1rem)] font-semibold leading-[1.06] tracking-[-0.035em] text-balance">
+                  Decluttered folders, smart sync.
+                </h2>
+                <p className="mt-3.5 mb-3 max-w-[64ch] text-muted">
+                  Your Music and Video folders stay 100% media-only — zero
+                  hidden dot-files, locks, or partial folders inside your
+                  playlists. Even if you rename a playlist folder in Explorer,
+                  the app matches its Windows File ID and picks up right where
+                  it left off.
+                </p>
+                <p className="max-w-[64ch] text-muted">
+                  Track indexes and temporary staging live in{" "}
+                  <code className="rounded bg-field px-1.5 py-0.5 text-[0.85em] text-ink">
+                    %LOCALAPPDATA%\YT Rust Downloader\registry.log
+                  </code>{" "}
+                  at ~46 bytes per entry — under 0.5 MiB even for 10,000 tracks.
+                </p>
+              </div>
+              <PlaylistExample />
+            </section>
 
-        <section id="setup" className="section" data-preview-screen="tools">
-          <div>
-            <h2>Get the Windows app.</h2>
-            <ol className="steps">
-              <li>Open the Windows x64 portable EXE from GitHub Releases.</li>
-              <li>Open <strong>Tools</strong> to confirm yt-dlp, FFmpeg and FFprobe. Choose <strong>Set up missing tools</strong> when needed.</li>
-              <li>Paste a supported public link, pick a save folder, and start the download.</li>
-            </ol>
-            <div className="actions"><ReleaseLink /><a className="button ghost" href={GUIDE}>Read the user guide <ArrowUpRight aria-hidden="true" /></a></div>
-          </div>
-          <aside className="engineering" aria-labelledby="engineering-title">
-            <h3 id="engineering-title">Under the hood</h3>
-            <dl>
-              <dt>Desktop UI</dt><dd>Rust, egui and Win32. The renderer redraws on interaction and progress events.</dd>
-              <dt>Download worker</dt><dd>One job at a time. A Windows Job Object owns the download subprocesses.</dd>
-              <dt>Tool updates</dt><dd>App-managed tools are verified with SHA-256 before activation. System tools follow their own updater.</dd>
-            </dl>
-            <a href={REPO + "/blob/main/guide/HANDOFF.md"}>Architecture and diagram <ArrowUpRight aria-hidden="true" /></a>
-          </aside>
-        </section>
+            <section id="setup" data-preview-screen="tools">
+              <div>
+                <h2 className="text-[clamp(1.9rem,3.3vw,3.1rem)] font-semibold leading-[1.06] tracking-[-0.035em] text-balance">
+                  Install or run portable.
+                </h2>
+                <div className="mt-5 grid gap-3 sm:grid-cols-2">
+                  <div className="rounded-xl border border-rule bg-surface p-4">
+                    <div className="flex items-center gap-2 font-semibold text-ink">
+                      <Sparkle aria-hidden="true" className="text-rose" />
+                      Per-user Installer
+                    </div>
+                    <p className="mt-1.5 text-sm text-muted">
+                      Installs cleanly into Local AppData without admin rights,
+                      registers Start Menu shortcuts and Windows Installed apps,
+                      includes a native{" "}
+                      <code className="text-ink">unins000.exe</code>{" "}
+                      uninstaller with app icon, and upgrades silently in-app.
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-rule bg-surface p-4">
+                    <div className="flex items-center gap-2 font-semibold text-ink">
+                      <ShieldCheck aria-hidden="true" className="text-rose" />
+                      Portable EXE
+                    </div>
+                    <p className="mt-1.5 text-sm text-muted">
+                      Single self-contained executable you can launch from any
+                      folder or drive with SHA-256 verified self-updates and
+                      external tool setup in one click.
+                    </p>
+                  </div>
+                </div>
+
+                <ol className="my-5 list-decimal space-y-2 ps-6 text-muted">
+                  <li>
+                    Run the Windows x64{" "}
+                    <strong className="text-ink">Setup</strong> or{" "}
+                    <strong className="text-ink">Portable EXE</strong> from
+                    GitHub Releases.
+                  </li>
+                  <li>
+                    Open <strong className="text-ink">Tools</strong> to verify
+                    yt-dlp, FFmpeg, FFprobe, and Deno — or install missing
+                    copies in one click.
+                  </li>
+                  <li>
+                    Paste any public YouTube or YouTube Music link, choose your
+                    folder, and download.
+                  </li>
+                </ol>
+                <div className="flex flex-wrap items-center gap-3">
+                  <ReleaseLink label="Get v1.0.7 on GitHub" />
+                  <a
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3.5 py-2 text-[0.91rem] font-semibold text-ink transition-colors hover:bg-surface hover:text-rose"
+                    href={GUIDE}
+                  >
+                    Read the user guide <ArrowUpRight aria-hidden="true" />
+                  </a>
+                </div>
+              </div>
+
+              <aside
+                className="mt-7 border-t border-rule pt-4"
+                aria-labelledby="engineering-title"
+              >
+                <h3
+                  id="engineering-title"
+                  className="text-lg font-semibold text-ink"
+                >
+                  Under the hood
+                </h3>
+                <dl className="mt-2 space-y-3">
+                  <div>
+                    <dt className="font-semibold text-ink">
+                      Event-driven native UI
+                    </dt>
+                    <dd className="text-muted">
+                      Rust, egui, and Win32 with zero Chromium or WebView2
+                      overhead. Smoothly animates transitions and progress, then
+                      drops to near-zero idle CPU.
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="font-semibold text-ink">
+                      Compact C: drive log registry
+                    </dt>
+                    <dd className="text-muted">
+                      O(1) append-only log tracking playlist bindings, Windows
+                      File IDs, and saved tracks with automatic compaction — no
+                      dot-files in your media folders.
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="font-semibold text-ink">
+                      Process &amp; checksum safety
+                    </dt>
+                    <dd className="text-muted">
+                      Windows Job Object subprocess isolation, strict URL/ID
+                      allowlists, and SHA-256 verification before activating
+                      tools or app updates.
+                    </dd>
+                  </div>
+                </dl>
+                <a
+                  href={REPO + "/blob/main/guide/HANDOFF.md"}
+                  className="mt-3 inline-flex items-center gap-1.5 text-rose hover:underline hover:underline-offset-4"
+                >
+                  Architecture and diagram{" "}
+                  <ArrowUpRight aria-hidden="true" />
+                </a>
+              </aside>
+            </section>
           </div>
         </div>
 
-        <section className="shell metrics" aria-label="Release details">
-          <dl>
-            <div><dt>4.27 MiB</dt><dd>Portable app size</dd></div>
-            <div><dt>30.8 MiB</dt><dd>Idle private memory</dd></div>
-            <div><dt>3 formats</dt><dd>MP3, MKV and MP4</dd></div>
-            <div><dt>Up to 4K</dt><dd>Video resolution preset</dd></div>
+        <section
+          className="shell border-y border-rule py-6"
+          aria-label="Measured footprint and performance"
+        >
+          <dl className="grid grid-cols-2 gap-5 md:grid-cols-4">
+            <div>
+              <dt className="text-[clamp(1.25rem,3vw,2.15rem)] font-semibold leading-tight tracking-[-0.034em] text-ink tabular-nums">
+                4.49 MiB
+              </dt>
+              <dd className="mt-1 text-sm text-muted">
+                Standalone x64 executable
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[clamp(1.25rem,3vw,2.15rem)] font-semibold leading-tight tracking-[-0.034em] text-ink tabular-nums">
+                35.7 MiB
+              </dt>
+              <dd className="mt-1 text-sm text-muted">
+                Idle private memory (WS: 76.7 MiB)
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[clamp(1.25rem,3vw,2.15rem)] font-semibold leading-tight tracking-[-0.034em] text-ink tabular-nums">
+                &lt; 0.5 MiB
+              </dt>
+              <dd className="mt-1 text-sm text-muted">
+                Registry size at 10,000 tracks
+              </dd>
+            </div>
+            <div>
+              <dt className="text-[clamp(1.25rem,3vw,2.15rem)] font-semibold leading-tight tracking-[-0.034em] text-ink tabular-nums">
+                0 dot-files
+              </dt>
+              <dd className="mt-1 text-sm text-muted">
+                Left in your Music or Video folders
+              </dd>
+            </div>
           </dl>
-          <p>Measured on one Windows 10 x64 PC with v1.0.3, 12 seconds after launch with no active download. Executable size excludes external tools.</p>
+          <p className="mt-3.5 text-[0.82rem] text-muted">
+            Measured on Windows 10 Build 19045 x64 with v1.0.7, 12 seconds after launch with no active download. Executable size excludes external tools.
+          </p>
         </section>
 
-        <section className="shell section" id="credits">
-          <h2>Built in the open.</h2>
-          <ul className="credits">{credits.map(([name, role, url]) => <li key={name}><a href={url}>{name}<ArrowUpRight aria-hidden="true" /></a><span>{role}</span></li>)}</ul>
+        <section className="shell border-b border-rule py-12" id="credits">
+          <h2 className="text-[clamp(1.9rem,3.3vw,3.1rem)] font-semibold leading-[1.06] tracking-[-0.035em] text-balance">
+            Built in the open.
+          </h2>
+          <ul className="mt-6 grid grid-cols-1 gap-x-7 md:grid-cols-2">
+            {credits.map(([name, role, url]) => (
+              <li
+                key={name}
+                className="grid content-center border-b border-rule py-2.5"
+              >
+                <a
+                  href={url}
+                  className="inline-flex min-h-10 w-fit items-center gap-1.5 text-rose hover:underline hover:underline-offset-4"
+                >
+                  {name}
+                  <ArrowUpRight aria-hidden="true" />
+                </a>
+                <span className="text-[0.9rem] text-muted">{role}</span>
+              </li>
+            ))}
+          </ul>
         </section>
       </main>
-      <footer className="shell site-footer"><span>YT Rust Downloader</span><a href={REPO + "/blob/main/LICENSE"}>MIT license</a><a href={REPO + "/blob/main/guide/THIRD_PARTY.md"}>Third-party notices</a></footer>
+      <footer className="shell flex flex-wrap items-center gap-x-5 gap-y-2 py-5 text-[0.86rem] text-muted">
+        <span className="me-auto text-ink">YT Rust Downloader · v1.0.7</span>
+        <a
+          href={REPO + "/blob/main/LICENSE"}
+          className="transition-colors hover:text-rose"
+        >
+          MIT license
+        </a>
+        <a
+          href={REPO + "/blob/main/guide/THIRD_PARTY.md"}
+          className="transition-colors hover:text-rose"
+        >
+          Third-party notices
+        </a>
+      </footer>
     </MotionConfig>
   );
 }

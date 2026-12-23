@@ -415,11 +415,32 @@ pub fn update(package: Package, cancel: &AtomicBool) -> io::Result<String> {
         .to_string_lossy()
         .into_owned();
     let mut manifest = tempfile::NamedTempFile::new_in(&directory)?;
-    serde_json::to_writer(&mut manifest, &Installed { folder, digest })?;
+    serde_json::to_writer(
+        &mut manifest,
+        &Installed {
+            folder: folder.clone(),
+            digest,
+        },
+    )?;
     manifest.flush()?;
     // Publish the pointer only after the complete engine passes its version checks.
     manifest.persist(directory.join("current.json"))?;
     let _ = stage.keep();
+    // Clean up older superseded engine directories on a best-effort basis.
+    if let Ok(entries) = fs::read_dir(&directory) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(text) = name.to_str() else {
+                continue;
+            };
+            if text.starts_with("engine-")
+                && text != folder
+                && entry.file_type().is_ok_and(|t| t.is_dir())
+            {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
     Ok(format!("{} is ready.", package.label()))
 }
 

@@ -141,9 +141,9 @@ fn output_template(media: Media, naming: Naming) -> &'static str {
     }
 }
 
-fn download_command(request: &Request, tools: &Tools, dest: &Path, archive: &Path) -> Command {
+fn download_command(request: &Request, tools: &Tools, work: &Path, archive: &Path) -> Command {
     let mut cmd = tools.downloader();
-    // Stage by ID so equal titles cannot overwrite or impersonate one another.
+    // Stage in Local AppData by ID so user media folders stay clean and equal titles cannot collide.
     cmd.args([
         "--no-quiet",
         "--progress",
@@ -181,9 +181,8 @@ fn download_command(request: &Request, tools: &Tools, dest: &Path, archive: &Pat
     if request.metadata {
         cmd.arg("--embed-metadata");
     }
-    let work = dest.join(".yt-rust-work");
     cmd.arg("--paths")
-        .arg(&work)
+        .arg(work)
         .arg("--paths")
         .arg(format!("temp:{}", work.display()));
     // A relative archive path could be interpreted relative to the download directory.
@@ -219,19 +218,22 @@ fn execute(
     state: &Mutex<Progress>,
     ctx: &Context,
 ) -> io::Result<()> {
+    let state_root = storage::state_root()?;
     let root = fs::canonicalize(&request.destination)
         .map_err(|error| io::Error::other(format!("Open the destination folder: {error}")))?;
-    let _root_lock = storage::lock_directory(&root)?;
+    let _root_lock = storage::lock_directory_in(&state_root, &root)?;
 
     let directory = if !request.source.playlist {
         root.clone()
-    } else if let Some(path) = storage::playlist_folder(&root, &request.source.id)? {
+    } else if let Some(path) = storage::playlist_folder_in(&state_root, &root, &request.source.id)?
+    {
         path
     } else {
         let mut cmd = tools.downloader();
         cmd.args([
             "--yes-playlist",
             "--flat-playlist",
+            "--ignore-errors",
             "--playlist-items",
             "1",
             "--print",
@@ -245,6 +247,7 @@ fn execute(
                 update(line, state, ctx);
             } else if let Ok(value) = serde_json::from_str::<String>(line)
                 && value != "NA"
+                && title.lock().unwrap().is_none()
             {
                 *title.lock().unwrap() = Some(value);
             }
@@ -252,31 +255,33 @@ fn execute(
         let title = title.into_inner().unwrap().ok_or_else(|| {
             io::Error::other("The playlist is empty, unavailable, or has no readable title.")
         })?;
-        storage::create_playlist_folder(&root, &title, &request.source.id)?
+        storage::create_playlist_folder_in(&state_root, &root, &title, &request.source.id)?
     };
 
     let _folder_lock = (directory != root)
-        .then(|| storage::lock_directory(&directory))
+        .then(|| storage::lock_directory_in(&state_root, &directory))
         .transpose()?;
     if request.source.playlist {
-        // Existing ID-suffixed folders gain a marker without moving user files.
-        storage::mark_playlist(&directory, &request.source.id)?;
+        // Bind existing legacy or ID-suffixed folders in the C: registry without touching user files.
+        storage::mark_playlist_in(&state_root, &directory, &request.source.id)?;
     }
-    let archive = storage::archive(&directory, request.extension())?;
+    let archive = storage::archive_in(&state_root, &directory, request.extension())?;
+    let work = storage::work_directory_in(&state_root, &directory);
+    fs::create_dir_all(&work)?;
     {
         let mut state = state.lock().unwrap();
         state.directory = Some(directory.clone());
         state.phase = "Checking source";
     }
     ctx.request_repaint();
-    let index = Mutex::new(storage::ArchiveIndex::load(&directory)?);
-    let mut cmd = download_command(request, tools, &directory, archive.path());
+    let index = Mutex::new(storage::ArchiveIndex::load_in(&state_root, &directory)?);
+    let mut cmd = download_command(request, tools, &work, archive.path());
     cmd.arg("--").arg(request.source_url().as_ref());
     let result = run(&mut cmd, cancel, |line, _| {
-        process_line(line, &directory, &index, state, ctx);
+        process_line(line, &state_root, &directory, &index, state, ctx);
     });
-    // Interrupted streams remain available for a later resume.
-    let _ = fs::remove_dir(directory.join(".yt-rust-work"));
+    // Interrupted streams remain available in Local AppData for a later resume.
+    storage::remove_empty_work_directory_in(&state_root, &directory);
     result?;
     let state = state.lock().unwrap();
     if state.failed > 0 {
@@ -287,8 +292,8 @@ fn execute(
     if state.added == 0 && state.skipped == 0 {
         return Err(io::Error::other("No downloadable media was found."));
     }
-    if request.source.playlist && !cancel.load(Ordering::Relaxed) {
-        storage::clean_work_directory(&directory).map_err(|error| {
+    if !cancel.load(Ordering::Relaxed) {
+        storage::clean_work_directory_in(&state_root, &directory).map_err(|error| {
             io::Error::other(format!(
                 "Downloads finished, but temporary files could not be removed: {error}"
             ))
@@ -335,6 +340,7 @@ fn parse_saved(rest: &str) -> (Option<String>, Option<String>) {
 
 fn process_line(
     line: &str,
+    state_root: &Path,
     destination: &Path,
     index: &Mutex<storage::ArchiveIndex>,
     progress: &Mutex<Progress>,
@@ -342,7 +348,8 @@ fn process_line(
 ) {
     if let Some(rest) = line.strip_prefix("YR_SAVED ") {
         let result = match parse_saved(rest.trim()) {
-            (Some(id), Some(path)) => storage::publish_staged(
+            (Some(id), Some(path)) => storage::publish_staged_in(
+                state_root,
                 destination,
                 Path::new(&path),
                 &id,
@@ -548,6 +555,7 @@ mod tests {
             ..Tools::default()
         };
         let dest = Path::new(r"C:\Downloads");
+        let work = Path::new(r"C:\State\work\scope");
         let archive = Path::new(r"C:\Temp\archive.txt");
 
         let with_meta = Request {
@@ -562,7 +570,7 @@ mod tests {
             metadata: true,
             video: crate::video::Video::default(),
         };
-        let cmd_on = download_command(&with_meta, &tools, dest, archive);
+        let cmd_on = download_command(&with_meta, &tools, work, archive);
         let args_on: Vec<_> = cmd_on.get_args().map(|a| a.to_string_lossy()).collect();
         assert!(args_on.contains(&"--embed-metadata".into()));
         assert!(args_on.contains(&"--embed-thumbnail".into()));
@@ -577,7 +585,7 @@ mod tests {
             metadata: false,
             ..with_meta
         };
-        let cmd_off = download_command(&without_meta, &tools, dest, archive);
+        let cmd_off = download_command(&without_meta, &tools, work, archive);
         let args_off: Vec<_> = cmd_off.get_args().map(|a| a.to_string_lossy()).collect();
         assert!(!args_off.contains(&"--embed-metadata".into()));
         assert!(!args_off.contains(&"--embed-thumbnail".into()));
@@ -591,7 +599,7 @@ mod tests {
             metadata: true,
             ..without_meta
         };
-        let video_cmd = download_command(&video, &tools, dest, archive);
+        let video_cmd = download_command(&video, &tools, work, archive);
         let video_args: Vec<_> = video_cmd
             .get_args()
             .map(|arg| arg.to_string_lossy())

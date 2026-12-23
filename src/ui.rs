@@ -22,7 +22,7 @@ use crate::{
     placement::{Limits, Placement},
     request::{Media, Naming, Request, Source},
     settings::Settings,
-    storage::{self, FolderStats},
+    storage::{self, FolderStats, RegistryStats},
     tools::{Kind, Tools},
     user_path,
     video::{Codec, Container, Quality},
@@ -122,6 +122,8 @@ pub struct App {
     music_stats: FolderStats,
     video_stats: FolderStats,
     stats_rx: [Option<mpsc::Receiver<FolderStats>>; 2],
+    registry_stats: RegistryStats,
+    registry_rx: Option<mpsc::Receiver<RegistryStats>>,
     stats_refreshed_for_finished: bool,
     install_kind: InstallKind,
     app_update_check: Option<UpdateCheckTask>,
@@ -172,6 +174,8 @@ impl App {
             music_stats: FolderStats::default(),
             video_stats: FolderStats::default(),
             stats_rx: [None, None],
+            registry_stats: RegistryStats::default(),
+            registry_rx: None,
             stats_refreshed_for_finished: false,
             install_kind: InstallKind::detect(),
             app_update_check: None,
@@ -184,6 +188,7 @@ impl App {
         app.check_app_update(ctx, false);
         app.refresh_folder_stats(ctx, Media::Music);
         app.refresh_folder_stats(ctx, Media::Video);
+        app.refresh_registry_stats(ctx);
         app
     }
 
@@ -205,6 +210,16 @@ impl App {
             ctx.request_repaint();
         });
         self.stats_rx[slot] = Some(rx);
+    }
+
+    fn refresh_registry_stats(&mut self, ctx: &Context) {
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        thread::spawn(move || {
+            let _ = tx.send(storage::registry_stats());
+            ctx.request_repaint();
+        });
+        self.registry_rx = Some(rx);
     }
 
     fn check_app_update(&mut self, ctx: &Context, manual: bool) {
@@ -402,15 +417,20 @@ impl App {
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        if let Some((target, rx)) = &self.picker {
+        let picker_result = if let Some((target, rx)) = &self.picker {
             let target = *target;
-            let result = match rx.try_recv() {
-                Ok(result) => result,
-                Err(mpsc::TryRecvError::Empty) => return,
-                Err(mpsc::TryRecvError::Disconnected) => {
-                    Err(std::io::Error::other("The file picker stopped."))
-                }
-            };
+            match rx.try_recv() {
+                Ok(result) => Some((target, result)),
+                Err(mpsc::TryRecvError::Empty) => None,
+                Err(mpsc::TryRecvError::Disconnected) => Some((
+                    target,
+                    Err(std::io::Error::other("The file picker stopped.")),
+                )),
+            }
+        } else {
+            None
+        };
+        if let Some((target, result)) = picker_result {
             self.picker = None;
             match (target, result) {
                 (PickerTarget::Tool(kind), Ok(Some(file))) => {
@@ -453,6 +473,12 @@ impl App {
                 self.stats_rx[slot] = None;
             }
         }
+        if let Some(rx) = &self.registry_rx
+            && let Ok(stats) = rx.try_recv()
+        {
+            self.registry_stats = stats;
+            self.registry_rx = None;
+        }
         if let Some(task) = &self.download
             && !self.stats_refreshed_for_finished
             && task.snapshot().finished
@@ -460,6 +486,7 @@ impl App {
             self.stats_refreshed_for_finished = true;
             let media = task.media;
             self.refresh_folder_stats(ctx, media);
+            self.refresh_registry_stats(ctx);
         }
         if let Some((manual, rx)) = &self.app_update_check {
             let manual = *manual;
@@ -655,7 +682,9 @@ impl App {
                         } else {
                             Page::Video
                         };
-                        let status_text = if let Some(pct) = progress.percent {
+                        let status_text = if let Some(overall) = progress.playlist_fraction() {
+                            format!("{} {:.0}%", target_page.label(), overall * 100.0)
+                        } else if let Some(pct) = progress.percent {
                             format!("{} {:.0}%", target_page.label(), pct * 100.0)
                         } else {
                             format!("{} active", target_page.label())
@@ -668,7 +697,7 @@ impl App {
                             .show(ui, |ui| {
                                 ui.set_min_width(ui.available_width());
                                 ui.horizontal(|ui| {
-                                    ui.spinner();
+                                    ui.add(egui::Spinner::new().color(ROSE).size(14.0));
                                     ui.label(
                                         RichText::new(status_text).color(ROSE).size(12.0).strong(),
                                     );
@@ -867,8 +896,67 @@ impl App {
                     submit_requested = true;
                 }
 
+                let trimmed_link = link.trim();
+                if !busy && !trimmed_link.is_empty() {
+                    let playlist_flag = if video {
+                        self.video_playlist
+                    } else {
+                        self.music_playlist
+                    };
+                    let parsed = Source::parse(trimmed_link, playlist_flag);
+                    let alt_playlist = Source::parse(trimmed_link, !playlist_flag);
+                    ui.add_space(4.0);
+                    ui.horizontal_wrapped(|ui| match parsed {
+                        Ok(_) => {
+                            let label = if playlist_flag {
+                                "Valid playlist link · folder stays media-only"
+                            } else {
+                                "Valid YouTube link"
+                            };
+                            ui.label(RichText::new(label).color(GREEN).size(12.0));
+                            if !playlist_flag
+                                && alt_playlist.is_ok()
+                                && ui
+                                    .link(
+                                        RichText::new("Switch to Playlist").color(ROSE).size(12.0),
+                                    )
+                                    .action()
+                                    .clicked()
+                            {
+                                if video {
+                                    self.video_playlist = true;
+                                } else {
+                                    self.music_playlist = true;
+                                }
+                            }
+                        }
+                        Err(hint) => {
+                            if playlist_flag && alt_playlist.is_ok() {
+                                ui.label(
+                                    RichText::new("This looks like a single video link.")
+                                        .color(DIM)
+                                        .size(12.0),
+                                );
+                                if ui
+                                    .link(RichText::new("Switch to Single").color(ROSE).size(12.0))
+                                    .action()
+                                    .clicked()
+                                {
+                                    if video {
+                                        self.video_playlist = false;
+                                    } else {
+                                        self.music_playlist = false;
+                                    }
+                                }
+                            } else if trimmed_link.contains("://") || trimmed_link.contains('.') {
+                                ui.label(RichText::new(hint).color(DIM).size(12.0));
+                            }
+                        }
+                    });
+                }
+
                 ui.add_space(10.0);
-                let destination = self.settings.destination(media);
+                let destination = self.settings.destination(media).to_owned();
                 let empty_dest = destination.as_os_str().is_empty();
                 let missing_dest = !empty_dest && !destination.is_dir();
                 let stats = if video {
@@ -883,6 +971,19 @@ impl App {
                         if !empty_dest && !missing_dest {
                             let summary_text = if stats.files == 0 {
                                 "Empty folder".to_owned()
+                            } else if stats.playlists > 0 {
+                                format!(
+                                    "{} {} · {} {} · {}",
+                                    stats.files,
+                                    if stats.files == 1 { "file" } else { "files" },
+                                    stats.playlists,
+                                    if stats.playlists == 1 {
+                                        "playlist"
+                                    } else {
+                                        "playlists"
+                                    },
+                                    storage::format_bytes(stats.bytes)
+                                )
                             } else {
                                 format!(
                                     "{} {} · {}",
@@ -909,19 +1010,25 @@ impl App {
                 let path = if empty_dest {
                     "Choose a folder".to_owned()
                 } else {
-                    dialog::clean_path(destination)
+                    dialog::clean_path(&destination)
                 };
-                if path_row(
+                let (browse_resp, open_resp) = path_row(
                     ui,
                     &path,
                     &path,
                     missing_dest,
                     "Browse…",
                     !busy && self.picker.is_none(),
-                )
-                .clicked()
-                {
+                    !busy && !empty_dest && !missing_dest,
+                );
+                if browse_resp.clicked() {
                     self.choose(ctx, PickerTarget::Destination(media));
+                }
+                if let Some(open) = open_resp
+                    && open.clicked()
+                    && let Err(error) = dialog::open_folder(&destination)
+                {
+                    self.message = error.to_string();
                 }
                 if missing_dest {
                     ui.add_space(3.0);
@@ -1081,6 +1188,7 @@ impl App {
     }
 
     fn status(&mut self, ui: &mut Ui, progress: &Progress) {
+        let mut clear_status = false;
         let task = self.download.as_ref().expect("download status");
         let cancelled = task.cancel.load(Ordering::Relaxed);
         let phase = if cancelled && !progress.finished {
@@ -1114,15 +1222,23 @@ impl App {
                         {
                             task.cancel.store(true, Ordering::Relaxed);
                         }
-                    } else if let Some(dir) = &progress.directory {
-                        let clean_dir = dialog::clean_path(dir);
-                        if icon_button(ui, "Open folder", Icon::Folder, true, false)
-                            .on_hover_text(&clean_dir)
+                    } else {
+                        if icon_button_with_height(ui, "", Icon::Close, true, false, 32.0)
+                            .on_hover_text("Dismiss")
                             .clicked()
-                            && let Err(error) = dialog::open_folder(dir)
                         {
-                            self.message = error.to_string();
-                            ui.ctx().request_repaint();
+                            clear_status = true;
+                        }
+                        if let Some(dir) = &progress.directory {
+                            let clean_dir = dialog::clean_path(dir);
+                            if icon_button(ui, "Open folder", Icon::Folder, true, false)
+                                .on_hover_text(&clean_dir)
+                                .clicked()
+                                && let Err(error) = dialog::open_folder(dir)
+                            {
+                                self.message = error.to_string();
+                                ui.ctx().request_repaint();
+                            }
                         }
                     }
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -1131,7 +1247,7 @@ impl App {
                         icon.paint(ui, rect.min, color);
                         ui.label(RichText::new(phase).size(15.5).strong().color(color));
                         if !progress.finished && !cancelled && progress.percent.is_none() {
-                            ui.spinner();
+                            ui.add(egui::Spinner::new().color(ROSE).size(14.0));
                         }
                         let tag = match (task.media, task.playlist) {
                             (Media::Music, false) => "Music",
@@ -1174,13 +1290,29 @@ impl App {
                 .on_hover_text(dialog::clean_path(dir));
             }
 
-            if let Some(percent) = progress.percent {
+            if !progress.finished {
                 ui.add_space(6.0);
-                ui.add(
-                    egui::ProgressBar::new(percent)
-                        .fill(ROSE)
-                        .desired_height(8.0)
-                        .show_percentage(),
+                let pct_text;
+                let right_label = if let Some(percent) = progress.percent {
+                    pct_text = format!("{:.0}%", percent * 100.0);
+                    Some((pct_text.as_str(), ROSE, 42.0))
+                } else {
+                    let status = if cancelled {
+                        "Stopping"
+                    } else if progress.phase == "Processing media" {
+                        "Muxing"
+                    } else {
+                        "Working"
+                    };
+                    Some((status, DIM, 52.0))
+                };
+                progress_bar(
+                    ui,
+                    "track-progress",
+                    progress.percent,
+                    8.0,
+                    ROSE,
+                    right_label,
                 );
             }
 
@@ -1190,34 +1322,27 @@ impl App {
                 && let Some(total) = progress.item_total
             {
                 let done = (progress.added + progress.skipped + progress.failed).min(total);
-                ui.add_space(4.0);
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 16.0),
-                    Layout::right_to_left(Align::Center),
-                    |ui| {
-                        ui.label(
-                            RichText::new(format!(
-                                "Playlist {:.0}% ({done} / {total})",
-                                overall * 100.0
-                            ))
-                            .color(DIM)
-                            .size(11.5),
-                        );
-                        let bar_w = ui.available_width().max(80.0);
-                        ui.add_sized(
-                            [bar_w, 5.0],
-                            egui::ProgressBar::new(overall)
-                                .fill(ROSE.gamma_multiply(0.72))
-                                .desired_height(5.0),
-                        );
-                    },
+                let label = format!("Playlist {:.0}% ({done} / {total})", overall * 100.0);
+                ui.add_space(5.0);
+                progress_bar(
+                    ui,
+                    "playlist-progress",
+                    Some(overall),
+                    6.0,
+                    ROSE.gamma_multiply(0.78),
+                    Some((&label, DIM, 112.0)),
                 );
             }
 
             let counts = summary(progress);
             let transferred = progress.transferred.trim();
             let speed = progress.speed.trim();
-            if counts.iter().any(Option::is_some) || !transferred.is_empty() || !speed.is_empty() {
+            let show_clean_pill = progress.finished && !progress.error && task.playlist;
+            if counts.iter().any(Option::is_some)
+                || !transferred.is_empty()
+                || !speed.is_empty()
+                || show_clean_pill
+            {
                 ui.add_space(6.0);
                 ui.horizontal_wrapped(|ui| {
                     for (index, count) in counts.into_iter().enumerate() {
@@ -1235,6 +1360,9 @@ impl App {
                     }
                     if !speed.is_empty() {
                         pill(ui, speed, ROSE, ROSE_BG, ROSE.gamma_multiply(0.4));
+                    }
+                    if show_clean_pill {
+                        pill(ui, "Media-only folder", DIM, FIELD, RULE);
                     }
                 });
             }
@@ -1258,6 +1386,9 @@ impl App {
                     });
             }
         });
+        if clear_status {
+            self.download = None;
+        }
     }
 
     fn tools_page(&mut self, ctx: &Context, ui: &mut Ui) {
@@ -1290,7 +1421,7 @@ impl App {
                             worker.cancel.store(true, Ordering::Relaxed);
                         }
                         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.spinner();
+                            ui.add(egui::Spinner::new().color(ROSE).size(14.0));
                             ui.label(RichText::new(&worker.label).strong());
                         });
                     },
@@ -1352,7 +1483,7 @@ impl App {
                         self.check_tools(ctx);
                     }
                     if self.scan.is_some() {
-                        ui.spinner();
+                        ui.add(egui::Spinner::new().color(ROSE).size(14.0));
                         ui.label(RichText::new("Scanning tools…").color(DIM).size(13.0));
                     } else if self.busy() {
                         ui.label(
@@ -1531,7 +1662,7 @@ impl App {
 
 fn style(ctx: &Context) -> egui::Style {
     let mut style = (*ctx.style()).clone();
-    style.animation_time = 0.12;
+    style.animation_time = 0.14;
     style.spacing.item_spacing = vec2(9.0, 6.0);
     style.spacing.button_padding = vec2(10.0, 6.0);
     style.spacing.interact_size.y = 31.0;
@@ -1626,100 +1757,171 @@ impl App {
             .as_ref()
             .map(|worker| (worker.label.clone(), worker.cancel.load(Ordering::Relaxed)));
 
-        about(ui, self.icon.id(), |ui| {
-            surface(ui, |ui| {
-                ui.allocate_ui_with_layout(
-                    vec2(ui.available_width(), 34.0),
-                    Layout::right_to_left(Align::Center),
-                    |ui| {
-                        if let Some((label, cancelling)) = &updating_label {
+        let reg_stats = self.registry_stats;
+        let state_dir = storage::state_root().ok();
+
+        about(
+            ui,
+            self.icon.id(),
+            |ui| {
+                surface(ui, |ui| {
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width(), 34.0),
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            if let Some((label, cancelling)) = &updating_label {
+                                if icon_button(
+                                    ui,
+                                    if *cancelling { "Cancelling…" } else { "Cancel" },
+                                    Icon::Close,
+                                    !*cancelling,
+                                    false,
+                                )
+                                .clicked()
+                                    && let Some(worker) = &self.app_updater
+                                {
+                                    worker.cancel.store(true, Ordering::Relaxed);
+                                }
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    ui.add(egui::Spinner::new().color(ROSE).size(14.0));
+                                    ui.label(RichText::new(label).color(ROSE).strong());
+                                });
+                                return;
+                            }
+
+                            if let Some(info) = &available {
+                                let update_label = match install_kind {
+                                    InstallKind::Installed => "Install update",
+                                    InstallKind::Portable => "Update portable EXE",
+                                };
+                                if icon_button(ui, update_label, Icon::Download, !busy, true)
+                                    .on_hover_text(
+                                        "Downloads and verifies the latest release from GitHub, replaces the old app version, and preserves all preferences.",
+                                    )
+                                    .clicked()
+                                {
+                                    self.start_app_update(ctx);
+                                }
+                                if icon_button(ui, "Release notes", Icon::External, true, false)
+                                    .clicked()
+                                {
+                                    ui.ctx().open_url(egui::OpenUrl::new_tab(
+                                        info.release_url.clone(),
+                                    ));
+                                }
+                            }
                             if icon_button(
                                 ui,
-                                if *cancelling { "Cancelling…" } else { "Cancel" },
-                                Icon::Close,
-                                !*cancelling,
+                                if checking {
+                                    "Checking…"
+                                } else {
+                                    "Check for updates"
+                                },
+                                Icon::Refresh,
+                                !checking && !updating,
                                 false,
                             )
                             .clicked()
-                                && let Some(worker) = &self.app_updater
                             {
-                                worker.cancel.store(true, Ordering::Relaxed);
+                                self.check_app_update(ctx, true);
+                            }
+
+                            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                ui.label(RichText::new("App updates").size(16.0).strong());
+                                pill(ui, install_kind.label(), DIM, FIELD, RULE);
+                                if checking {
+                                    ui.add(egui::Spinner::new().color(ROSE).size(14.0));
+                                }
+                            });
+                        },
+                    );
+
+                    ui.add_space(6.0);
+                    if let Some((is_error, text)) = &status {
+                        let color = if *is_error {
+                            RED
+                        } else if available.is_some() {
+                            ROSE
+                        } else {
+                            GREEN
+                        };
+                        ui.label(RichText::new(text).color(color).size(13.0));
+                    } else {
+                        let summary = match install_kind {
+                            InstallKind::Installed => {
+                                "Installed updates run setup cleanly over the existing folder and preserve all settings."
+                            }
+                            InstallKind::Portable => {
+                                "Portable updates verify the new executable, remove the previous version, and keep all settings."
+                            }
+                        };
+                        ui.label(RichText::new(summary).color(DIM).size(13.0));
+                    }
+                });
+            },
+            |ui| {
+                surface(ui, |ui| {
+                    ui.allocate_ui_with_layout(
+                        vec2(ui.available_width(), 34.0),
+                        Layout::right_to_left(Align::Center),
+                        |ui| {
+                            if let Some(dir) = &state_dir
+                                && dir.is_dir()
+                                && icon_button(ui, "Open data folder", Icon::Folder, true, false)
+                                    .on_hover_text(dialog::clean_path(dir))
+                                    .clicked()
+                            {
+                                let _ = dialog::open_folder(dir);
                             }
                             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                ui.spinner();
-                                ui.label(RichText::new(label).color(ROSE).strong());
+                                ui.label(
+                                    RichText::new("Local registry & staging")
+                                        .size(16.0)
+                                        .strong(),
+                                );
+                                pill(
+                                    ui,
+                                    "Clean media folders",
+                                    GREEN,
+                                    GREEN_BG,
+                                    GREEN.gamma_multiply(0.4),
+                                );
                             });
-                            return;
-                        }
-
-                        if let Some(info) = &available {
-                            let update_label = match install_kind {
-                                InstallKind::Installed => "Install update",
-                                InstallKind::Portable => "Update portable EXE",
-                            };
-                            if icon_button(ui, update_label, Icon::Download, !busy, true)
-                                .on_hover_text(
-                                    "Downloads and verifies the latest release from GitHub, replaces the old app version, and preserves all preferences.",
-                                )
-                                .clicked()
-                            {
-                                self.start_app_update(ctx);
-                            }
-                            if icon_button(ui, "Release notes", Icon::External, true, false).clicked()
-                            {
-                                ui.ctx()
-                                    .open_url(egui::OpenUrl::new_tab(info.release_url.clone()));
-                            }
-                        }
-                        if icon_button(
-                            ui,
-                            if checking {
-                                "Checking…"
-                            } else {
-                                "Check for updates"
-                            },
-                            Icon::Refresh,
-                            !checking && !updating,
-                            false,
-                        )
-                        .clicked()
-                        {
-                            self.check_app_update(ctx, true);
-                        }
-
-                        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                            ui.label(RichText::new("App updates").size(16.0).strong());
-                            pill(ui, install_kind.label(), DIM, FIELD, RULE);
-                            if checking {
-                                ui.spinner();
-                            }
-                        });
-                    },
-                );
-
-                ui.add_space(6.0);
-                if let Some((is_error, text)) = &status {
-                    let color = if *is_error {
-                        RED
-                    } else if available.is_some() {
-                        ROSE
+                        },
+                    );
+                    ui.add_space(6.0);
+                    let stats_line = if reg_stats.entries == 0 && reg_stats.playlists == 0 {
+                        "No playlist history recorded yet. Playlist IDs, track indexes, locks, and temp staging stay in Local AppData so download folders contain media only.".to_owned()
                     } else {
-                        GREEN
+                        format!(
+                            "{} tracked {} · {} {} · {} registry log on C: drive (download folders stay media-only)",
+                            reg_stats.entries,
+                            if reg_stats.entries == 1 {
+                                "item"
+                            } else {
+                                "items"
+                            },
+                            reg_stats.playlists,
+                            if reg_stats.playlists == 1 {
+                                "playlist"
+                            } else {
+                                "playlists"
+                            },
+                            storage::format_bytes(reg_stats.bytes)
+                        )
                     };
-                    ui.label(RichText::new(text).color(color).size(13.0));
-                } else {
-                    let summary = match install_kind {
-                        InstallKind::Installed => {
-                            "Installed updates run setup cleanly over the existing folder and preserve all settings."
-                        }
-                        InstallKind::Portable => {
-                            "Portable updates verify the new executable, remove the previous version, and keep all settings."
-                        }
-                    };
-                    ui.label(RichText::new(summary).color(DIM).size(13.0));
-                }
-            });
-        });
+                    ui.label(RichText::new(stats_line).color(DIM).size(13.0));
+                    if install_kind == InstallKind::Installed {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Installed per-user with native Windows uninstaller (unins000.exe).")
+                                .color(DIM)
+                                .size(12.5),
+                        );
+                    }
+                });
+            },
+        );
     }
 }
 
@@ -1757,6 +1959,8 @@ mod tests {
             music_stats: FolderStats::default(),
             video_stats: FolderStats::default(),
             stats_rx: [None, None],
+            registry_stats: RegistryStats::default(),
+            registry_rx: None,
             stats_refreshed_for_finished: false,
             install_kind: InstallKind::Portable,
             app_update_check: None,
@@ -1855,6 +2059,21 @@ mod tests {
                 },
             ),
             (
+                Media::Music,
+                true,
+                Progress {
+                    phase: "Processing media",
+                    title: "Track 52 - FFmpeg Postprocess".into(),
+                    item_index: Some(52),
+                    item_total: Some(150),
+                    percent: None,
+                    added: 13,
+                    skipped: 38,
+                    saved_bytes: 76 * 1024 * 1024,
+                    ..Progress::default()
+                },
+            ),
+            (
                 Media::Video,
                 false,
                 Progress {
@@ -1882,6 +2101,13 @@ mod tests {
         }
 
         app.install_kind = InstallKind::Installed;
+        app.registry_stats = RegistryStats {
+            folders: 3,
+            playlists: 2,
+            entries: 150,
+            bytes: 7200,
+        };
+        app.music_link = "https://music.youtube.com/watch?v=abcdefghijk&list=PL_A01".to_owned();
         app.available_update = Some(ReleaseInfo {
             version: "9.9.9".into(),
             tag: "v9.9.9".into(),

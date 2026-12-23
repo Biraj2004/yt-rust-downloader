@@ -27,6 +27,26 @@ fn resource_compiler() -> PathBuf {
     PathBuf::from("rc.exe")
 }
 
+fn gnu_windres() -> PathBuf {
+    let supports_x64 = |candidate: &Path| -> bool {
+        Command::new(candidate)
+            .arg("--help")
+            .output()
+            .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("pe-x86-64"))
+    };
+    for candidate in [
+        Path::new("x86_64-w64-mingw32-windres.exe"),
+        Path::new("windres.exe"),
+        Path::new(r"C:\msys64\ucrt64\bin\windres.exe"),
+        Path::new(r"C:\msys64\mingw64\bin\windres.exe"),
+    ] {
+        if supports_x64(candidate) {
+            return candidate.to_path_buf();
+        }
+    }
+    PathBuf::from("windres.exe")
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=docs/assets/icon.ico");
     println!("cargo:rerun-if-changed=packaging/app.rc");
@@ -45,7 +65,16 @@ fn main() {
         (compiler, output)
     } else {
         let output = dir.join("app-resource.o");
-        let mut compiler = Command::new("windres.exe");
+        let windres = gnu_windres();
+        let mut compiler = Command::new(&windres);
+        if let Some(bin_dir) = windres.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let current = env::var_os("PATH").unwrap_or_default();
+            if let Ok(joined) = env::join_paths(
+                std::iter::once(bin_dir.to_path_buf()).chain(env::split_paths(&current)),
+            ) {
+                compiler.env("PATH", joined);
+            }
+        }
         compiler
             .args(["--target=pe-x86-64", "--output-format=coff", "-i"])
             .arg(source)
@@ -70,9 +99,8 @@ fn main() {
         let def = Path::new("packaging/app.def")
             .canonicalize()
             .expect("packaging/app.def");
-        println!(
-            "cargo:rustc-link-arg-bin=yt-rust-downloader={}",
-            def.display()
-        );
+        let def_str = def.to_string_lossy();
+        let clean_def = def_str.strip_prefix(r"\\?\").unwrap_or(&def_str);
+        println!("cargo:rustc-link-arg-bin=yt-rust-downloader={clean_def}");
     }
 }

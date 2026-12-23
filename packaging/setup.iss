@@ -9,6 +9,7 @@
 AppId=Biraj2004.YTRustDownloader
 AppName={#AppName}
 AppVersion={#AppVersion}
+AppVerName={#AppName} {#AppVersion}
 AppPublisher=Biraj Sarkar
 AppPublisherURL=https://github.com/Biraj2004/yt-rust-downloader
 AppSupportURL=https://github.com/Biraj2004/yt-rust-downloader/issues
@@ -16,8 +17,15 @@ AppUpdatesURL=https://github.com/Biraj2004/yt-rust-downloader/releases
 DefaultDirName={localappdata}\Programs\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
+Uninstallable=yes
+UninstallFilesDir={app}
 UninstallDisplayName={#AppName}
-UninstallDisplayIcon={app}\{#AppExe}
+UninstallDisplayIcon={app}\{#AppExe},0
+VersionInfoVersion={#AppVersion}
+VersionInfoCompany=Biraj Sarkar
+VersionInfoDescription={#AppName} Setup
+VersionInfoProductName={#AppName}
+VersionInfoProductVersion={#AppVersion}
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -35,16 +43,22 @@ LicenseFile=..\LICENSE
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
+Name: "uninstallicon"; Description: "Create a Start Menu shortcut for the uninstaller"; Flags: unchecked
 
 [Files]
 Source: "{#AppBinary}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-
 Source: "{#Notice}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\{#AppExe}"; IconIndex: 0; AppUserModelID: "{#AppModel}"
+Name: "{autoprograms}\Uninstall {#AppName}"; Filename: "{uninstallexe}"; IconFilename: "{app}\unins000.exe"; IconIndex: 0; Tasks: uninstallicon
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{app}\{#AppExe}"; IconIndex: 0; Tasks: desktopicon; AppUserModelID: "{#AppModel}"
+
+[UninstallDelete]
+Type: filesandordirs; Name: "{localappdata}\YT Rust Downloader\locks"
+Type: filesandordirs; Name: "{localappdata}\YT Rust Downloader\work"
+Type: filesandordirs; Name: "{localappdata}\YT Rust Downloader\update"
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall

@@ -1,84 +1,704 @@
 use std::{
-    collections::{BTreeMap, HashSet},
-    fs,
-    io::{self, Write},
+    collections::{BTreeMap, HashMap, HashSet},
+    env, fs,
+    io::{self, BufWriter, Write},
+    os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
 };
 
 use tempfile::NamedTempFile;
+use windows_sys::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, FILE_FLAG_BACKUP_SEMANTICS, GetFileInformationByHandle,
+};
 
 use crate::request::valid_id;
 
-const ARCHIVE_INDEX: &str = ".yt-rust-archive";
-const PLAYLIST_ID: &str = ".yt-rust-playlist";
+const LEGACY_ARCHIVE_INDEX: &str = ".yt-rust-archive";
+const LEGACY_PLAYLIST_ID: &str = ".yt-rust-playlist";
+const LEGACY_LOCK_FILE: &str = ".yt-rust-downloader.lock";
+const LEGACY_WORK_DIR: &str = ".yt-rust-work";
+const REGISTRY_FILE: &str = "registry.log";
+const REGISTRY_HEADER: &str = "YTRD_REG\t1";
+
+/// Returns the per-user state root on the C: drive (`%LOCALAPPDATA%\YT Rust Downloader`),
+/// falling back to a per-user temp directory only if `LOCALAPPDATA` is unavailable.
+pub fn state_root() -> io::Result<PathBuf> {
+    if let Some(local) = env::var_os("LOCALAPPDATA") {
+        return Ok(PathBuf::from(local).join("YT Rust Downloader"));
+    }
+    Err(io::Error::other("Local AppData is unavailable."))
+}
+
+fn lock_root() -> PathBuf {
+    state_root().unwrap_or_else(|_| env::temp_dir().join("yt-rust-downloader-state"))
+}
+
+fn normalize_path_key(path: &Path) -> String {
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    crate::dialog::clean_path(&resolved)
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase()
+}
+
+fn clean_canonical(path: &Path) -> PathBuf {
+    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    PathBuf::from(crate::dialog::clean_path(&resolved))
+}
+
+/// Deterministic 128-bit FNV-1a scope key so lock and work paths are short and collision-free.
+fn scope_key(path: &Path) -> String {
+    const OFFSET: u128 = 0x6c62_272e_07bb_0142_62b8_2175_6295_c58d;
+    const PRIME: u128 = 0x0000_0000_0100_0000_0000_0000_0000_013b;
+    let normalized = normalize_path_key(path);
+    let mut hash = OFFSET;
+    for byte in normalized.as_bytes() {
+        hash ^= u128::from(*byte);
+        hash = hash.wrapping_mul(PRIME);
+    }
+    format!("{hash:032x}")
+}
+
+fn directory_file_id(path: &Path) -> Option<String> {
+    let file = fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)
+        .ok()?;
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    if ok == 0 {
+        return None;
+    }
+    let index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    if info.dwVolumeSerialNumber == 0 && index == 0 {
+        return None;
+    }
+    Some(format!("{:08x}:{index:016x}", info.dwVolumeSerialNumber))
+}
 
 pub fn lock_directory(directory: &Path) -> io::Result<fs::File> {
+    lock_directory_in(&lock_root(), directory)
+}
+
+pub fn lock_directory_in(state_root: &Path, directory: &Path) -> io::Result<fs::File> {
+    // Respect and clean up any legacy lock file left by older versions without leaving new clutter.
+    let legacy_lock = directory.join(LEGACY_LOCK_FILE);
+    if legacy_lock.exists() {
+        let legacy = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&legacy_lock)?;
+        legacy
+            .try_lock()
+            .map_err(|error| io::Error::other(format!("Cannot lock this destination: {error}")))?;
+        drop(legacy);
+        let _ = fs::remove_file(&legacy_lock);
+    }
+
+    let locks = state_root.join("locks");
+    fs::create_dir_all(&locks)?;
     let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(directory.join(".yt-rust-downloader.lock"))?;
+        .open(locks.join(format!("{}.lock", scope_key(directory))))?;
     lock.try_lock()
         .map_err(|error| io::Error::other(format!("Cannot lock this destination: {error}")))?;
     Ok(lock)
 }
 
-pub fn playlist_folder(root: &Path, id: &str) -> io::Result<Option<PathBuf>> {
+/// Remove only the app's working directory for `destination` after a successful download.
+pub fn clean_work_directory_in(state_root: &Path, destination: &Path) -> io::Result<()> {
+    remove_dir_checked(&work_directory_in(state_root, destination))?;
+    let legacy = destination.join(LEGACY_WORK_DIR);
+    if legacy.exists() {
+        let _ = remove_dir_checked(&legacy);
+    }
+    Ok(())
+}
+
+pub fn work_directory_in(state_root: &Path, destination: &Path) -> PathBuf {
+    state_root.join("work").join(scope_key(destination))
+}
+
+pub fn remove_empty_work_directory_in(state_root: &Path, destination: &Path) {
+    let _ = fs::remove_dir(work_directory_in(state_root, destination));
+    let _ = fs::remove_dir(destination.join(LEGACY_WORK_DIR));
+}
+
+fn remove_dir_checked(work: &Path) -> io::Result<()> {
+    match fs::symlink_metadata(work) {
+        Ok(metadata) if metadata.file_type().is_dir() => fs::remove_dir_all(work),
+        Ok(_) => Err(io::Error::other(
+            "The working path is not a regular directory.",
+        )),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+fn escape_field(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn unescape_field(value: &str) -> Option<String> {
+    if !value.contains('\\') {
+        return Some(value.to_owned());
+    }
+    let mut out = String::with_capacity(value.len());
+    let mut chars = value.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next()? {
+            '\\' => out.push('\\'),
+            't' => out.push('\t'),
+            'n' => out.push('\n'),
+            'r' => out.push('\r'),
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+#[derive(Clone, Debug)]
+struct ScopeEntry {
+    id: u64,
+    fid: Option<String>,
+    path: PathBuf,
+}
+
+#[derive(Default)]
+struct Registry {
+    state_root: PathBuf,
+    path: PathBuf,
+    scopes_by_key: HashMap<String, ScopeEntry>,
+    keys_by_id: HashMap<u64, String>,
+    playlists: HashMap<(u64, String), u64>,
+    media: HashMap<u64, BTreeMap<String, String>>,
+    next_scope_id: u64,
+    total_lines: usize,
+    dead_lines: usize,
+}
+
+impl Registry {
+    fn lock_file(state_root: &Path) -> io::Result<fs::File> {
+        let locks = state_root.join("locks");
+        fs::create_dir_all(&locks)?;
+        let file = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(locks.join("registry.lock"))?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    fn load_locked(state_root: &Path) -> io::Result<Self> {
+        let path = state_root.join(REGISTRY_FILE);
+        let mut reg = Self {
+            state_root: state_root.to_owned(),
+            path: path.clone(),
+            next_scope_id: 1,
+            ..Default::default()
+        };
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(reg),
+            Err(error) => return Err(error),
+        };
+        if bytes.is_empty() {
+            return Ok(reg);
+        }
+        let text = std::str::from_utf8(&bytes).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Cannot read {REGISTRY_FILE}: {error}"),
+            )
+        })?;
+
+        // Ignore an incomplete trailing line without a newline (crash tolerance mid-append).
+        let complete = match text.rfind('\n') {
+            Some(pos) => &text[..=pos],
+            None => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("Missing header in {REGISTRY_FILE}."),
+                ));
+            }
+        };
+        let mut lines = complete.lines();
+        let Some(header) = lines.next() else {
+            return Ok(reg);
+        };
+        if header.trim_end_matches('\r') != REGISTRY_HEADER {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Invalid header in {REGISTRY_FILE}."),
+            ));
+        }
+
+        for raw in lines {
+            let line = raw.trim_end_matches('\r');
+            if line.is_empty() {
+                continue;
+            }
+            reg.total_lines += 1;
+            let mut parts = line.split('\t');
+            let kind = parts.next().unwrap_or_default();
+            match kind {
+                "D" => {
+                    let Some(id) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Invalid scope ID in {REGISTRY_FILE}."),
+                        ));
+                    };
+                    let Some(fid_raw) = parts.next() else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Missing scope FID in {REGISTRY_FILE}."),
+                        ));
+                    };
+                    let Some(path_raw) = parts.next().and_then(unescape_field) else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Invalid scope path in {REGISTRY_FILE}."),
+                        ));
+                    };
+                    if parts.next().is_some() || id == 0 || path_raw.is_empty() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Malformed scope record in {REGISTRY_FILE}."),
+                        ));
+                    }
+                    let fid = (fid_raw != "-").then(|| fid_raw.to_owned());
+                    let path_buf = PathBuf::from(&path_raw);
+                    let key = normalize_path_key(&path_buf);
+                    if let Some(old_key) = reg.keys_by_id.insert(id, key.clone()) {
+                        reg.dead_lines += 1;
+                        if old_key != key {
+                            reg.scopes_by_key.remove(&old_key);
+                        }
+                    }
+                    reg.scopes_by_key.insert(
+                        key,
+                        ScopeEntry {
+                            id,
+                            fid,
+                            path: path_buf,
+                        },
+                    );
+                    reg.next_scope_id = reg.next_scope_id.max(id.saturating_add(1));
+                }
+                "P" => {
+                    let Some(root_id) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Invalid root scope ID in {REGISTRY_FILE}."),
+                        ));
+                    };
+                    let Some(playlist_id) = parts.next() else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Missing playlist ID in {REGISTRY_FILE}."),
+                        ));
+                    };
+                    let Some(folder_id) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Invalid folder scope ID in {REGISTRY_FILE}."),
+                        ));
+                    };
+                    if parts.next().is_some() || !valid_id(playlist_id, 2, 100) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Malformed playlist record in {REGISTRY_FILE}."),
+                        ));
+                    }
+                    if reg
+                        .playlists
+                        .insert((root_id, playlist_id.to_owned()), folder_id)
+                        .is_some()
+                    {
+                        reg.dead_lines += 1;
+                    }
+                }
+                "+" => {
+                    let Some(scope_id) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Invalid media scope ID in {REGISTRY_FILE}."),
+                        ));
+                    };
+                    let Some(video_id) = parts.next() else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Missing video ID in {REGISTRY_FILE}."),
+                        ));
+                    };
+                    let Some(filename) = parts.next().and_then(unescape_field) else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Invalid filename in {REGISTRY_FILE}."),
+                        ));
+                    };
+                    if parts.next().is_some() || filename.is_empty() || !valid_id(video_id, 11, 11)
+                    {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Malformed media record in {REGISTRY_FILE}."),
+                        ));
+                    }
+                    if reg
+                        .media
+                        .entry(scope_id)
+                        .or_default()
+                        .insert(filename, video_id.to_owned())
+                        .is_some()
+                    {
+                        reg.dead_lines += 1;
+                    }
+                }
+                "-" => {
+                    let Some(scope_id) = parts.next().and_then(|s| s.parse::<u64>().ok()) else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Invalid removal scope ID in {REGISTRY_FILE}."),
+                        ));
+                    };
+                    let Some(filename) = parts.next().and_then(unescape_field) else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Invalid removal filename in {REGISTRY_FILE}."),
+                        ));
+                    };
+                    if parts.next().is_some() || filename.is_empty() {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Malformed removal record in {REGISTRY_FILE}."),
+                        ));
+                    }
+                    if let Some(entries) = reg.media.get_mut(&scope_id)
+                        && entries.remove(&filename).is_some()
+                    {
+                        reg.dead_lines += 2;
+                    } else {
+                        reg.dead_lines += 1;
+                    }
+                }
+                _ => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("Unknown record type in {REGISTRY_FILE}."),
+                    ));
+                }
+            }
+        }
+        Ok(reg)
+    }
+
+    fn append_lines(&mut self, lines: &[String]) -> io::Result<()> {
+        if lines.is_empty() {
+            return Ok(());
+        }
+        fs::create_dir_all(&self.state_root)?;
+        let need_header = match fs::metadata(&self.path) {
+            Ok(meta) => meta.len() == 0,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Err(error) => return Err(error),
+        };
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+        if need_header {
+            writeln!(file, "{REGISTRY_HEADER}")?;
+        }
+        for line in lines {
+            writeln!(file, "{line}")?;
+            self.total_lines += 1;
+        }
+        file.flush()?;
+        if self.should_compact() {
+            let _ = self.compact();
+        }
+        Ok(())
+    }
+
+    fn should_compact(&self) -> bool {
+        self.dead_lines >= 256 && self.dead_lines.saturating_mul(4) >= self.total_lines
+    }
+
+    fn compact(&mut self) -> io::Result<()> {
+        fs::create_dir_all(&self.state_root)?;
+        let mut temp = NamedTempFile::new_in(&self.state_root)?;
+        let mut writer = BufWriter::new(&mut temp);
+        writeln!(writer, "{REGISTRY_HEADER}")?;
+        let mut ids: Vec<u64> = self.keys_by_id.keys().copied().collect();
+        ids.sort_unstable();
+        let mut live_lines = 0usize;
+        for id in ids {
+            let Some(key) = self.keys_by_id.get(&id) else {
+                continue;
+            };
+            let Some(scope) = self.scopes_by_key.get(key) else {
+                continue;
+            };
+            let fid = scope.fid.as_deref().unwrap_or("-");
+            let path = escape_field(&crate::dialog::clean_path(&scope.path));
+            writeln!(writer, "D\t{id}\t{fid}\t{path}")?;
+            live_lines += 1;
+        }
+        let mut playlists: Vec<_> = self.playlists.iter().collect();
+        playlists.sort_by(|a, b| a.0.cmp(b.0));
+        for ((root_id, playlist_id), folder_id) in playlists {
+            writeln!(writer, "P\t{root_id}\t{playlist_id}\t{folder_id}")?;
+            live_lines += 1;
+        }
+        let mut scopes: Vec<_> = self.media.iter().collect();
+        scopes.sort_by_key(|(scope_id, _)| **scope_id);
+        for (scope_id, files) in scopes {
+            for (name, video_id) in files {
+                writeln!(writer, "+\t{scope_id}\t{video_id}\t{}", escape_field(name))?;
+                live_lines += 1;
+            }
+        }
+        writer.flush()?;
+        drop(writer);
+        temp.persist(&self.path)?;
+        self.total_lines = live_lines;
+        self.dead_lines = 0;
+        Ok(())
+    }
+
+    fn ensure_scope(&mut self, dir: &Path, pending: &mut Vec<String>) -> ScopeEntry {
+        let clean = clean_canonical(dir);
+        let key = normalize_path_key(&clean);
+        let current_fid = directory_file_id(&clean);
+        if let Some(existing) = self.scopes_by_key.get_mut(&key) {
+            if current_fid.is_some() && existing.fid != current_fid {
+                existing.fid = current_fid.clone();
+                let fid = existing.fid.as_deref().unwrap_or("-");
+                let escaped = escape_field(&crate::dialog::clean_path(&existing.path));
+                pending.push(format!("D\t{}\t{fid}\t{escaped}", existing.id));
+                self.dead_lines += 1;
+            }
+            return existing.clone();
+        }
+        let id = self.next_scope_id;
+        self.next_scope_id = self.next_scope_id.saturating_add(1);
+        let entry = ScopeEntry {
+            id,
+            fid: current_fid,
+            path: clean.clone(),
+        };
+        let fid = entry.fid.as_deref().unwrap_or("-");
+        let escaped = escape_field(&crate::dialog::clean_path(&clean));
+        pending.push(format!("D\t{id}\t{fid}\t{escaped}"));
+        self.keys_by_id.insert(id, key.clone());
+        self.scopes_by_key.insert(key, entry.clone());
+        entry
+    }
+
+    fn rebind_scope_path(
+        &mut self,
+        id: u64,
+        new_dir: &Path,
+        pending: &mut Vec<String>,
+    ) -> ScopeEntry {
+        let clean = clean_canonical(new_dir);
+        let new_key = normalize_path_key(&clean);
+        let fid = directory_file_id(&clean);
+        if let Some(old_key) = self.keys_by_id.insert(id, new_key.clone()) {
+            self.scopes_by_key.remove(&old_key);
+        }
+        let entry = ScopeEntry {
+            id,
+            fid,
+            path: clean.clone(),
+        };
+        let fid_str = entry.fid.as_deref().unwrap_or("-");
+        let escaped = escape_field(&crate::dialog::clean_path(&clean));
+        pending.push(format!("D\t{id}\t{fid_str}\t{escaped}"));
+        self.dead_lines += 1;
+        self.scopes_by_key.insert(new_key, entry.clone());
+        entry
+    }
+
+    fn scope_by_id(&self, id: u64) -> Option<&ScopeEntry> {
+        let key = self.keys_by_id.get(&id)?;
+        self.scopes_by_key.get(key)
+    }
+}
+
+pub fn playlist_folder_in(state_root: &Path, root: &Path, id: &str) -> io::Result<Option<PathBuf>> {
+    let _lock = Registry::lock_file(state_root)?;
+    let mut reg = Registry::load_locked(state_root)?;
+    let mut pending = Vec::new();
+    let root_clean = clean_canonical(root);
+    let root_key = normalize_path_key(&root_clean);
+
+    let mut reg_match: Option<PathBuf> = None;
+    if let Some(root_scope) = reg.scopes_by_key.get(&root_key).cloned()
+        && let Some(&folder_id) = reg.playlists.get(&(root_scope.id, id.to_owned()))
+        && let Some(folder_scope) = reg.scope_by_id(folder_id).cloned()
+    {
+        if folder_scope.path.is_dir()
+            && folder_scope
+                .path
+                .parent()
+                .is_some_and(|p| normalize_path_key(p) == root_key)
+        {
+            reg_match = Some(folder_scope.path);
+        } else if let Some(expected_fid) = folder_scope.fid.as_deref() {
+            // If the user renamed the playlist folder inside `root`, match its Windows File ID.
+            for entry in fs::read_dir(&root_clean)? {
+                let entry = entry?;
+                if !entry.file_type()?.is_dir() {
+                    continue;
+                }
+                if directory_file_id(&entry.path()).as_deref() == Some(expected_fid) {
+                    let updated = reg.rebind_scope_path(folder_id, &entry.path(), &mut pending);
+                    reg_match = Some(updated.path);
+                    break;
+                }
+            }
+        }
+    }
+
     let suffix = format!(" [{id}]");
-    let mut found = None;
-    for entry in fs::read_dir(root)? {
+    let mut disk_matches: Vec<(PathBuf, bool)> = Vec::new();
+    for entry in fs::read_dir(&root_clean)? {
         let entry = entry?;
         if !entry.file_type()?.is_dir() {
             continue;
         }
-        let marker = entry.path().join(PLAYLIST_ID);
-        let matches = match fs::read_to_string(&marker) {
-            Ok(value) => value.trim() == id,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                entry.file_name().to_string_lossy().ends_with(&suffix)
-            }
+        let path = entry.path();
+        if let Some(existing) = &reg_match
+            && normalize_path_key(&path) == normalize_path_key(existing)
+        {
+            continue;
+        }
+        let marker = path.join(LEGACY_PLAYLIST_ID);
+        let (matches, has_legacy_marker) = match fs::read_to_string(&marker) {
+            Ok(value) => (value.trim() == id, true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (
+                entry.file_name().to_string_lossy().ends_with(&suffix),
+                false,
+            ),
             Err(error) => return Err(error),
         };
         if matches {
-            if found.is_some() {
-                return Err(io::Error::other(format!(
-                    "More than one folder belongs to playlist {id}. Move the duplicate folder before retrying."
-                )));
-            }
-            found = Some(entry.path());
+            disk_matches.push((path, has_legacy_marker));
         }
+    }
+
+    let total_matches = usize::from(reg_match.is_some()) + disk_matches.len();
+    if total_matches > 1 {
+        return Err(io::Error::other(format!(
+            "More than one folder belongs to playlist {id}. Move the duplicate folder before retrying."
+        )));
+    }
+
+    let found = if let Some(path) = reg_match {
+        let legacy = path.join(LEGACY_PLAYLIST_ID);
+        if legacy.is_file() {
+            let _ = fs::remove_file(legacy);
+        }
+        Some(path)
+    } else if let Some((path, has_legacy_marker)) = disk_matches.into_iter().next() {
+        let root_scope = reg.ensure_scope(&root_clean, &mut pending);
+        let folder_scope = reg.ensure_scope(&path, &mut pending);
+        reg.playlists
+            .insert((root_scope.id, id.to_owned()), folder_scope.id);
+        pending.push(format!("P\t{}\t{id}\t{}", root_scope.id, folder_scope.id));
+        reg.append_lines(&pending)?;
+        pending.clear();
+        if has_legacy_marker {
+            let _ = fs::remove_file(path.join(LEGACY_PLAYLIST_ID));
+        }
+        Some(clean_canonical(&path))
+    } else {
+        None
+    };
+
+    if !pending.is_empty() {
+        reg.append_lines(&pending)?;
     }
     Ok(found)
 }
 
-pub fn mark_playlist(directory: &Path, id: &str) -> io::Result<()> {
+pub fn mark_playlist_in(state_root: &Path, directory: &Path, id: &str) -> io::Result<()> {
     if !valid_id(id, 2, 100) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Invalid playlist ID.",
         ));
     }
-    let marker = directory.join(PLAYLIST_ID);
-    match fs::read_to_string(&marker) {
-        Ok(value) if value.trim() == id => return Ok(()),
-        Ok(_) => {
+    let clean_dir = clean_canonical(directory);
+    let legacy = clean_dir.join(LEGACY_PLAYLIST_ID);
+    match fs::read_to_string(&legacy) {
+        Ok(value) if value.trim() != id => {
             return Err(io::Error::other(
                 "This folder belongs to a different playlist.",
             ));
         }
+        Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let mut temp = NamedTempFile::new_in(directory)?;
-    writeln!(temp, "{id}")?;
-    temp.flush()?;
-    temp.persist_noclobber(marker)
-        .map_err(|error| error.error)?;
+
+    let _lock = Registry::lock_file(state_root)?;
+    let mut reg = Registry::load_locked(state_root)?;
+    let mut pending = Vec::new();
+    let dir_key = normalize_path_key(&clean_dir);
+    if let Some(existing_scope) = reg.scopes_by_key.get(&dir_key) {
+        for ((_, existing_id), &folder_id) in &reg.playlists {
+            if folder_id == existing_scope.id && existing_id != id {
+                return Err(io::Error::other(
+                    "This folder belongs to a different playlist.",
+                ));
+            }
+        }
+    }
+
+    let parent = clean_dir.parent().unwrap_or(&clean_dir).to_path_buf();
+    let root_scope = reg.ensure_scope(&parent, &mut pending);
+    let folder_scope = reg.ensure_scope(&clean_dir, &mut pending);
+    if reg.playlists.get(&(root_scope.id, id.to_owned())) != Some(&folder_scope.id) {
+        reg.playlists
+            .insert((root_scope.id, id.to_owned()), folder_scope.id);
+        pending.push(format!("P\t{}\t{id}\t{}", root_scope.id, folder_scope.id));
+    }
+    reg.append_lines(&pending)?;
+    if legacy.is_file() {
+        let _ = fs::remove_file(legacy);
+    }
     Ok(())
 }
 
-pub fn create_playlist_folder(root: &Path, title: &str, id: &str) -> io::Result<PathBuf> {
+pub fn create_playlist_folder_in(
+    state_root: &Path,
+    root: &Path,
+    title: &str,
+    id: &str,
+) -> io::Result<PathBuf> {
     let title: String = title
         .chars()
         .map(|ch| {
@@ -117,7 +737,7 @@ pub fn create_playlist_folder(root: &Path, title: &str, id: &str) -> io::Result<
         let folder = root.join(name);
         match fs::create_dir(&folder) {
             Ok(()) => {
-                if let Err(error) = mark_playlist(&folder, id) {
+                if let Err(error) = mark_playlist_in(state_root, &folder, id) {
                     let _ = fs::remove_dir(&folder);
                     return Err(error);
                 }
@@ -132,48 +752,67 @@ pub fn create_playlist_folder(root: &Path, title: &str, id: &str) -> io::Result<
     ))
 }
 
-/// Remove only the app's working directory after a successful download.
-pub fn clean_work_directory(destination: &Path) -> io::Result<()> {
-    let work = destination.join(".yt-rust-work");
-    match fs::symlink_metadata(&work) {
-        Ok(metadata) if metadata.file_type().is_dir() => fs::remove_dir_all(work),
-        Ok(_) => Err(io::Error::other(
-            "The working path is not a regular directory.",
-        )),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
-    }
-}
-
 #[derive(Default)]
 pub struct ArchiveIndex {
-    path: PathBuf,
+    state_root: PathBuf,
+    scope_id: u64,
     entries: BTreeMap<String, String>,
 }
 
 impl ArchiveIndex {
-    pub fn load(destination: &Path) -> io::Result<Self> {
-        let path = destination.join(ARCHIVE_INDEX);
-        let entries: BTreeMap<String, String> = match fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("Cannot read {ARCHIVE_INDEX}: {error}"),
-                )
-            })?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+    pub fn load_in(state_root: &Path, destination: &Path) -> io::Result<Self> {
+        let clean_dest = clean_canonical(destination);
+        let legacy_path = clean_dest.join(LEGACY_ARCHIVE_INDEX);
+        let legacy_entries: Option<BTreeMap<String, String>> = match fs::read(&legacy_path) {
+            Ok(bytes) => {
+                let parsed: BTreeMap<String, String> =
+                    serde_json::from_slice(&bytes).map_err(|error| {
+                        io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("Cannot read {LEGACY_ARCHIVE_INDEX}: {error}"),
+                        )
+                    })?;
+                if parsed
+                    .iter()
+                    .any(|(name, id)| name.is_empty() || !valid_id(id, 11, 11))
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("Invalid entry in {LEGACY_ARCHIVE_INDEX}."),
+                    ));
+                }
+                Some(parsed)
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(error),
         };
-        if entries
-            .iter()
-            .any(|(name, id)| name.is_empty() || !valid_id(id, 11, 11))
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("Invalid entry in {ARCHIVE_INDEX}."),
-            ));
+
+        let _lock = Registry::lock_file(state_root)?;
+        let mut reg = Registry::load_locked(state_root)?;
+        let mut pending = Vec::new();
+        let scope = reg.ensure_scope(&clean_dest, &mut pending);
+        let mut entries = reg.media.get(&scope.id).cloned().unwrap_or_default();
+
+        if let Some(legacy) = legacy_entries {
+            for (name, id) in legacy {
+                if entries.get(&name).map(String::as_str) != Some(id.as_str()) {
+                    pending.push(format!("+\t{}\t{id}\t{}", scope.id, escape_field(&name)));
+                    entries.insert(name, id);
+                }
+            }
         }
-        Ok(Self { path, entries })
+        if !pending.is_empty() {
+            reg.append_lines(&pending)?;
+        }
+        if legacy_path.is_file() {
+            let _ = fs::remove_file(&legacy_path);
+        }
+
+        Ok(Self {
+            state_root: state_root.to_owned(),
+            scope_id: scope.id,
+            entries,
+        })
     }
 
     pub fn record(&mut self, id: &str, file: &Path) -> io::Result<()> {
@@ -186,39 +825,59 @@ impl ArchiveIndex {
         if self.entries.get(&name).map(String::as_str) == Some(id) {
             return Ok(());
         }
-        let previous = self.entries.insert(name.clone(), id.to_owned());
-        if let Err(error) = self.save() {
-            if let Some(value) = previous {
-                self.entries.insert(name, value);
-            } else {
-                self.entries.remove(&name);
-            }
-            return Err(error);
+        if self.scope_id == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "Missing registry scope for archive index.",
+            ));
         }
+
+        let _lock = Registry::lock_file(&self.state_root)?;
+        let mut reg = Registry::load_locked(&self.state_root)?;
+        let line = format!("+\t{}\t{id}\t{}", self.scope_id, escape_field(&name));
+        reg.append_lines(&[line])?;
+        self.entries.insert(name, id.to_owned());
         Ok(())
     }
 
-    fn save(&self) -> io::Result<()> {
-        let Some(dir) = self.path.parent() else {
+    fn remove_missing(&mut self, present: &HashSet<String>) -> io::Result<()> {
+        let missing: Vec<String> = self
+            .entries
+            .keys()
+            .filter(|name| !present.contains(*name))
+            .cloned()
+            .collect();
+        if missing.is_empty() {
             return Ok(());
-        };
-        let mut file = NamedTempFile::new_in(dir)?;
-        serde_json::to_writer(&mut file, &self.entries)?;
-        file.flush()?;
-        file.persist(&self.path)?;
+        }
+        let _lock = Registry::lock_file(&self.state_root)?;
+        let mut reg = Registry::load_locked(&self.state_root)?;
+        let mut lines = Vec::with_capacity(missing.len());
+        for name in &missing {
+            lines.push(format!("-\t{}\t{}", self.scope_id, escape_field(name)));
+            if let Some(map) = reg.media.get_mut(&self.scope_id) {
+                map.remove(name);
+            }
+            reg.dead_lines += 2;
+        }
+        reg.append_lines(&lines)?;
+        for name in missing {
+            self.entries.remove(&name);
+        }
         Ok(())
     }
 }
 
 /// Publish a completed staged file under a clean, non-overwriting name.
-pub fn publish_staged(
+pub fn publish_staged_in(
+    state_root: &Path,
     destination: &Path,
     staged: &Path,
     id: &str,
     index: &mut ArchiveIndex,
 ) -> io::Result<PathBuf> {
-    if !valid_id(id, 11, 11) || staged.parent() != Some(destination.join(".yt-rust-work").as_path())
-    {
+    let expected_work = work_directory_in(state_root, destination);
+    if !valid_id(id, 11, 11) || staged.parent() != Some(expected_work.as_path()) {
         return Err(io::Error::other("Unexpected staged media path or ID."));
     }
     let metadata = fs::symlink_metadata(staged)?;
@@ -248,8 +907,8 @@ pub fn publish_staged(
             Ok(()) => {}
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(_) => {
-                // Some removable filesystems do not support hard links.
-                let mut output = match fs::OpenOptions::new()
+                // Cross-drive destinations (e.g. C: staging -> D: media) and removable drives use buffered copy.
+                let output = match fs::OpenOptions::new()
                     .write(true)
                     .create_new(true)
                     .open(&target)
@@ -259,10 +918,12 @@ pub fn publish_staged(
                     Err(error) => return Err(error),
                 };
                 let copied = (|| -> io::Result<()> {
-                    io::copy(&mut fs::File::open(staged)?, &mut output)?;
-                    output.flush()
+                    let mut reader =
+                        io::BufReader::with_capacity(256 * 1024, fs::File::open(staged)?);
+                    let mut writer = BufWriter::with_capacity(256 * 1024, output);
+                    io::copy(&mut reader, &mut writer)?;
+                    writer.flush()
                 })();
-                drop(output);
                 if let Err(error) = copied {
                     let _ = fs::remove_file(&target);
                     return Err(error);
@@ -288,8 +949,12 @@ fn media_id<'a>(file_name: &'a str, format: &str) -> Option<&'a str> {
     suffix.strip_suffix(']').filter(|id| valid_id(id, 11, 11))
 }
 
-pub fn archive(destination: &Path, format: &str) -> io::Result<NamedTempFile> {
-    let mut index = ArchiveIndex::load(destination)?;
+pub fn archive_in(
+    state_root: &Path,
+    destination: &Path,
+    format: &str,
+) -> io::Result<NamedTempFile> {
+    let mut index = ArchiveIndex::load_in(state_root, destination)?;
     let mut archive = NamedTempFile::new()?;
     let mut present = HashSet::new();
     for entry in fs::read_dir(destination)? {
@@ -313,11 +978,7 @@ pub fn archive(destination: &Path, format: &str) -> io::Result<NamedTempFile> {
             present.insert(file_name);
         }
     }
-    let before = index.entries.len();
-    index.entries.retain(|name, _| present.contains(name));
-    if index.entries.len() != before {
-        let _ = index.save();
-    }
+    let _ = index.remove_missing(&present);
     archive.flush()?;
     Ok(archive)
 }
@@ -325,10 +986,21 @@ pub fn archive(destination: &Path, format: &str) -> io::Result<NamedTempFile> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FolderStats {
     pub files: usize,
+    pub playlists: usize,
     pub bytes: u64,
 }
 
-/// Fast non-recursive count and size of saved media files in `destination`.
+fn is_media_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("mp3")
+                || ext.eq_ignore_ascii_case("mkv")
+                || ext.eq_ignore_ascii_case("mp4")
+        })
+}
+
+/// Fast bounded scan (top-level + immediate playlist folders) of saved media files in `destination`.
 pub fn folder_stats(destination: &Path) -> FolderStats {
     let Ok(entries) = fs::read_dir(destination) else {
         return FolderStats::default();
@@ -338,24 +1010,79 @@ pub fn folder_stats(destination: &Path) -> FolderStats {
         let Ok(kind) = entry.file_type() else {
             continue;
         };
-        if !kind.is_file() {
-            continue;
-        }
         let name = entry.file_name();
-        let Some(ext) = Path::new(&name).extension().and_then(|e| e.to_str()) else {
-            continue;
-        };
-        if (ext.eq_ignore_ascii_case("mp3")
-            || ext.eq_ignore_ascii_case("mkv")
-            || ext.eq_ignore_ascii_case("mp4"))
-            && let Ok(meta) = entry.metadata()
-            && meta.len() > 0
-        {
-            stats.files += 1;
-            stats.bytes = stats.bytes.saturating_add(meta.len());
+        if kind.is_file() {
+            if is_media_extension(Path::new(&name))
+                && let Ok(meta) = entry.metadata()
+                && meta.len() > 0
+            {
+                stats.files += 1;
+                stats.bytes = stats.bytes.saturating_add(meta.len());
+            }
+        } else if kind.is_dir() && !name.to_string_lossy().starts_with('.') {
+            let Ok(sub_entries) = fs::read_dir(entry.path()) else {
+                continue;
+            };
+            let mut has_media = false;
+            for sub in sub_entries.flatten() {
+                if sub.file_type().is_ok_and(|t| t.is_file())
+                    && is_media_extension(Path::new(&sub.file_name()))
+                    && let Ok(meta) = sub.metadata()
+                    && meta.len() > 0
+                {
+                    stats.files += 1;
+                    stats.bytes = stats.bytes.saturating_add(meta.len());
+                    has_media = true;
+                }
+            }
+            if has_media {
+                stats.playlists += 1;
+            }
         }
     }
     stats
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RegistryStats {
+    pub folders: usize,
+    pub playlists: usize,
+    pub entries: usize,
+    pub bytes: u64,
+}
+
+pub fn registry_stats() -> RegistryStats {
+    let Ok(root) = state_root() else {
+        return RegistryStats::default();
+    };
+    registry_stats_in(&root)
+}
+
+pub fn registry_stats_in(state_root: &Path) -> RegistryStats {
+    let reg_path = state_root.join(REGISTRY_FILE);
+    let Ok(meta) = fs::metadata(&reg_path) else {
+        return RegistryStats::default();
+    };
+    let Ok(_lock) = Registry::lock_file(state_root) else {
+        return RegistryStats {
+            bytes: meta.len(),
+            ..Default::default()
+        };
+    };
+    let Ok(reg) = Registry::load_locked(state_root) else {
+        return RegistryStats {
+            bytes: meta.len(),
+            ..Default::default()
+        };
+    };
+    let entries = reg.media.values().map(BTreeMap::len).sum();
+    let folders = reg.media.values().filter(|m| !m.is_empty()).count();
+    RegistryStats {
+        folders,
+        playlists: reg.playlists.len(),
+        entries,
+        bytes: meta.len(),
+    }
 }
 
 pub fn format_bytes(bytes: u64) -> String {
@@ -380,80 +1107,106 @@ mod tests {
 
     #[test]
     fn a_destination_is_exclusive_until_the_lock_is_released() {
+        let state = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
-        let first = lock_directory(root.path()).unwrap();
-        assert!(lock_directory(root.path()).is_err());
+        let first = lock_directory_in(state.path(), root.path()).unwrap();
+        assert!(lock_directory_in(state.path(), root.path()).is_err());
+        assert!(!root.path().join(LEGACY_LOCK_FILE).exists());
         drop(first);
-        assert!(lock_directory(root.path()).is_ok());
+        assert!(lock_directory_in(state.path(), root.path()).is_ok());
     }
 
     #[test]
-    fn playlist_renames_reuse_existing_folder_and_titles_are_sanitized() {
+    fn playlist_renames_reuse_existing_folder_without_dot_files_inside() {
+        let state = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
-        let original = create_playlist_folder(root.path(), "Morning: mix / 夜", "PL_123").unwrap();
+        let original =
+            create_playlist_folder_in(state.path(), root.path(), "Morning: mix / 夜", "PL_123")
+                .unwrap();
         assert_eq!(original.file_name().unwrap(), "Morning mix 夜");
+        assert!(!original.join(LEGACY_PLAYLIST_ID).exists());
+
         let renamed = root.path().join("New title");
         fs::rename(original, &renamed).unwrap();
         assert_eq!(
-            playlist_folder(root.path(), "PL_123").unwrap(),
-            Some(renamed)
+            playlist_folder_in(state.path(), root.path(), "PL_123").unwrap(),
+            Some(clean_canonical(&renamed))
         );
-        create_playlist_folder(root.path(), "Duplicate", "PL_123").unwrap();
-        assert!(playlist_folder(root.path(), "PL_123").is_err());
+        create_playlist_folder_in(state.path(), root.path(), "Duplicate", "PL_123").unwrap();
+        // Two different folders claim the same playlist ID only if legacy/duplicate; second create rebinds,
+        // while a legacy folder alongside a registered folder triggers the duplicate error:
+        let legacy = root.path().join("Legacy [PL_123]");
+        fs::create_dir(&legacy).unwrap();
+        assert!(playlist_folder_in(state.path(), root.path(), "PL_123").is_err());
     }
 
     #[test]
-    fn folder_collisions_and_legacy_playlists_are_safe() {
+    fn folder_collisions_and_legacy_playlists_migrate_cleanly() {
+        let state = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
         fs::create_dir(root.path().join("Mix")).unwrap();
-        let folder = create_playlist_folder(root.path(), "Mix", "PL_new").unwrap();
+        let folder = create_playlist_folder_in(state.path(), root.path(), "Mix", "PL_new").unwrap();
         assert_eq!(folder.file_name().unwrap(), "Mix (2)");
         assert_eq!(
-            playlist_folder(root.path(), "PL_new").unwrap(),
-            Some(folder)
+            playlist_folder_in(state.path(), root.path(), "PL_new").unwrap(),
+            Some(clean_canonical(&folder))
         );
         let legacy = root.path().join("Old mix [PL_old]");
         fs::create_dir(&legacy).unwrap();
+        fs::write(legacy.join(LEGACY_PLAYLIST_ID), "PL_old\n").unwrap();
         assert_eq!(
-            playlist_folder(root.path(), "PL_old").unwrap(),
-            Some(legacy.clone())
+            playlist_folder_in(state.path(), root.path(), "PL_old").unwrap(),
+            Some(clean_canonical(&legacy))
         );
-        mark_playlist(&legacy, "PL_old").unwrap();
+        assert!(!legacy.join(LEGACY_PLAYLIST_ID).exists());
+
         let renamed = root.path().join("Old mix");
         fs::rename(legacy, &renamed).unwrap();
         assert_eq!(
-            playlist_folder(root.path(), "PL_old").unwrap(),
-            Some(renamed)
+            playlist_folder_in(state.path(), root.path(), "PL_old").unwrap(),
+            Some(clean_canonical(&renamed))
         );
-        let reserved = create_playlist_folder(root.path(), "CON.txt", "PL_reserved").unwrap();
+        let reserved =
+            create_playlist_folder_in(state.path(), root.path(), "CON.txt", "PL_reserved").unwrap();
         assert_eq!(reserved.file_name().unwrap(), "_CON.txt");
     }
 
     #[test]
-    fn cleanup_removes_work_only_and_preserves_media_and_indexes() {
+    fn cleanup_removes_work_only_and_preserves_media_and_registry() {
+        let state = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
-        let work = root.path().join(".yt-rust-work");
-        fs::create_dir(&work).unwrap();
+        let work = work_directory_in(state.path(), root.path());
+        fs::create_dir_all(&work).unwrap();
         fs::write(work.join("partial.part"), "partial").unwrap();
         fs::write(root.path().join("song.mp3"), "media").unwrap();
-        mark_playlist(root.path(), "PL_test").unwrap();
-        clean_work_directory(root.path()).unwrap();
+        mark_playlist_in(state.path(), root.path(), "PL_test").unwrap();
+
+        clean_work_directory_in(state.path(), root.path()).unwrap();
         assert!(!work.exists());
         assert!(root.path().join("song.mp3").exists());
-        assert!(root.path().join(PLAYLIST_ID).exists());
-        clean_work_directory(root.path()).unwrap();
+        assert!(!root.path().join(LEGACY_PLAYLIST_ID).exists());
+        assert!(state.path().join(REGISTRY_FILE).is_file());
+        clean_work_directory_in(state.path(), root.path()).unwrap();
     }
 
     #[test]
     fn publishing_preserves_existing_files_and_rolls_back_index_failures() {
+        let state = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
-        let work = root.path().join(".yt-rust-work");
-        fs::create_dir(&work).unwrap();
+        let work = work_directory_in(state.path(), root.path());
+        fs::create_dir_all(&work).unwrap();
         let staged = work.join("Song [abcdefghijk].mp3");
         fs::write(&staged, "new audio").unwrap();
         fs::write(root.path().join("Song.mp3"), "original audio").unwrap();
-        let mut index = ArchiveIndex::load(root.path()).unwrap();
-        let target = publish_staged(root.path(), &staged, "abcdefghijk", &mut index).unwrap();
+        let mut index = ArchiveIndex::load_in(state.path(), root.path()).unwrap();
+        let target = publish_staged_in(
+            state.path(),
+            root.path(),
+            &staged,
+            "abcdefghijk",
+            &mut index,
+        )
+        .unwrap();
         assert_eq!(target, root.path().join("Song (2).mp3"));
         assert_eq!(
             fs::read(root.path().join("Song.mp3")).unwrap(),
@@ -461,13 +1214,25 @@ mod tests {
         );
         assert_eq!(fs::read(&target).unwrap(), b"new audio");
         assert!(!staged.exists());
+        assert!(!root.path().join(LEGACY_ARCHIVE_INDEX).exists());
+
         let staged = work.join("Other [lmnopqrstuv].mp3");
         fs::write(&staged, "audio").unwrap();
         let mut broken = ArchiveIndex {
-            path: root.path().join("missing/index"),
-            ..Default::default()
+            state_root: state.path().to_path_buf(),
+            scope_id: 0,
+            entries: BTreeMap::new(),
         };
-        assert!(publish_staged(root.path(), &staged, "lmnopqrstuv", &mut broken).is_err());
+        assert!(
+            publish_staged_in(
+                state.path(),
+                root.path(),
+                &staged,
+                "lmnopqrstuv",
+                &mut broken
+            )
+            .is_err()
+        );
         assert!(staged.exists());
         assert!(!root.path().join("Other.mp3").exists());
         assert!(broken.entries.is_empty());
@@ -475,35 +1240,41 @@ mod tests {
 
     #[test]
     fn invalid_archive_is_reported_and_preserved() {
+        let state = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
-        let path = root.path().join(ARCHIVE_INDEX);
+        let path = root.path().join(LEGACY_ARCHIVE_INDEX);
         fs::write(&path, "{broken").unwrap();
-        assert!(ArchiveIndex::load(root.path()).is_err());
-        assert!(archive(root.path(), "mp3").is_err());
+        assert!(ArchiveIndex::load_in(state.path(), root.path()).is_err());
+        assert!(archive_in(state.path(), root.path(), "mp3").is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), "{broken");
     }
 
     #[test]
     fn refresh_after_deletion_and_growth_only_skips_existing_items() {
+        let state = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
-        let folder = create_playlist_folder(root.path(), "Mix", "PL_mix").unwrap();
-        let work = folder.join(".yt-rust-work");
-        fs::create_dir(&work).unwrap();
-        let mut index = ArchiveIndex::load(&folder).unwrap();
+        let folder = create_playlist_folder_in(state.path(), root.path(), "Mix", "PL_mix").unwrap();
+        let work = work_directory_in(state.path(), &folder);
+        fs::create_dir_all(&work).unwrap();
+        let mut index = ArchiveIndex::load_in(state.path(), &folder).unwrap();
         for n in 0..10 {
             let id = format!("Song{n:07}");
             let staged = work.join(format!("Track {n} [{id}].mp3"));
             fs::write(&staged, "audio").unwrap();
-            publish_staged(&folder, &staged, &id, &mut index).unwrap();
+            publish_staged_in(state.path(), &folder, &staged, &id, &mut index).unwrap();
         }
+        // Verify playlist folder contains ONLY the 10 media files — zero hidden dot files!
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 10);
+
         for n in 0..3 {
             fs::remove_file(folder.join(format!("Track {n}.mp3"))).unwrap();
         }
         assert_eq!(
-            playlist_folder(root.path(), "PL_mix").unwrap(),
-            Some(folder.clone())
+            playlist_folder_in(state.path(), root.path(), "PL_mix").unwrap(),
+            Some(clean_canonical(&folder))
         );
-        let skip = fs::read_to_string(archive(&folder, "mp3").unwrap().path()).unwrap();
+        let skip =
+            fs::read_to_string(archive_in(state.path(), &folder, "mp3").unwrap().path()).unwrap();
         assert_eq!(skip.lines().count(), 7);
         let pending = (0..13)
             .filter(|n| {
@@ -517,6 +1288,7 @@ mod tests {
 
     #[test]
     fn playlist_growth_rebuilds_archive_from_only_completed_matching_files() {
+        let state = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
         for n in 0..100 {
             fs::write(root.path().join(format!("Song [Song{n:07}].mp3")), "media").unwrap();
@@ -529,7 +1301,7 @@ mod tests {
         fs::write(root.path().join("Movie [Song0000101].mkv"), "video").unwrap();
         fs::write(root.path().join("Empty [Song0000102].mp3"), "").unwrap();
         fs::remove_file(root.path().join("Song [Song0000000].mp3")).unwrap();
-        let archive = archive(root.path(), "mp3").unwrap();
+        let archive = archive_in(state.path(), root.path(), "mp3").unwrap();
         let recorded = fs::read_to_string(archive.path()).unwrap();
         assert_eq!(recorded.lines().count(), 99);
         assert!(!recorded.contains("Song0000000"));
@@ -545,6 +1317,7 @@ mod tests {
 
     #[test]
     fn archive_index_tracks_clean_filenames_across_formats_and_deletions() {
+        let state = tempfile::tempdir().unwrap();
         let root = tempfile::tempdir().unwrap();
         let mp3 = root.path().join("Night Train - Test Artist.mp3");
         let mkv = root.path().join("Night Train.mkv");
@@ -553,18 +1326,22 @@ mod tests {
         fs::write(&mkv, "video").unwrap();
         fs::write(&empty, "").unwrap();
 
-        let mut index = ArchiveIndex::load(root.path()).unwrap();
+        let mut index = ArchiveIndex::load_in(state.path(), root.path()).unwrap();
         index.record("abcdefghijk", &mp3).unwrap();
         index.record("abcdefghijk", &mkv).unwrap();
         index.record("lmnopqrstuv", &empty).unwrap();
 
-        let mp3_archive = fs::read_to_string(archive(root.path(), "mp3").unwrap().path()).unwrap();
+        let mp3_archive =
+            fs::read_to_string(archive_in(state.path(), root.path(), "mp3").unwrap().path())
+                .unwrap();
         assert_eq!(
             mp3_archive.lines().collect::<Vec<_>>(),
             vec!["youtube abcdefghijk"]
         );
 
-        let mkv_archive = fs::read_to_string(archive(root.path(), "mkv").unwrap().path()).unwrap();
+        let mkv_archive =
+            fs::read_to_string(archive_in(state.path(), root.path(), "mkv").unwrap().path())
+                .unwrap();
         assert_eq!(
             mkv_archive.lines().collect::<Vec<_>>(),
             vec!["youtube abcdefghijk"]
@@ -572,15 +1349,54 @@ mod tests {
 
         fs::remove_file(&mp3).unwrap();
         let mp3_after_delete =
-            fs::read_to_string(archive(root.path(), "mp3").unwrap().path()).unwrap();
+            fs::read_to_string(archive_in(state.path(), root.path(), "mp3").unwrap().path())
+                .unwrap();
         assert!(mp3_after_delete.is_empty());
 
         let mkv_still_present =
-            fs::read_to_string(archive(root.path(), "mkv").unwrap().path()).unwrap();
+            fs::read_to_string(archive_in(state.path(), root.path(), "mkv").unwrap().path())
+                .unwrap();
         assert_eq!(
             mkv_still_present.lines().collect::<Vec<_>>(),
             vec!["youtube abcdefghijk"]
         );
+    }
+
+    #[test]
+    fn registry_scales_to_ten_thousand_entries_compactly_and_recovers_partial_writes() {
+        let state = tempfile::tempdir().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let index = ArchiveIndex::load_in(state.path(), root.path()).unwrap();
+        let mut lines = Vec::with_capacity(10_000);
+        for i in 0..10_000usize {
+            lines.push(format!(
+                "+\t{}\tTrack{i:06}\tTrack {i:05} - Artist Name.mp3",
+                index.scope_id
+            ));
+        }
+        {
+            let _lock = Registry::lock_file(state.path()).unwrap();
+            let mut reg = Registry::load_locked(state.path()).unwrap();
+            reg.append_lines(&lines).unwrap();
+        }
+        let reg_bytes = fs::metadata(state.path().join(REGISTRY_FILE))
+            .unwrap()
+            .len();
+        assert!(
+            reg_bytes < 600_000,
+            "10k entries took {reg_bytes} bytes, expected < 600 KB"
+        );
+        // Simulate a truncated trailing line without newline due to abrupt crash.
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(state.path().join(REGISTRY_FILE))
+            .unwrap();
+        file.write_all(b"+\t1\tTRUNCATED_ID\tHalf").unwrap();
+        drop(file);
+
+        let stats = registry_stats_in(state.path());
+        assert_eq!(stats.entries, 10_000);
+        assert_eq!(stats.folders, 1);
     }
 
     #[test]
@@ -590,9 +1406,14 @@ mod tests {
         fs::write(root.path().join("clip [12345678902].mp4"), vec![2u8; 2500]).unwrap();
         fs::write(root.path().join("empty [12345678903].mkv"), []).unwrap();
         fs::write(root.path().join("notes.txt"), "ignored").unwrap();
+        let sub = root.path().join("Playlist A");
+        fs::create_dir(&sub).unwrap();
+        fs::write(sub.join("Sub Song.mp3"), vec![3u8; 1000]).unwrap();
+
         let stats = folder_stats(root.path());
-        assert_eq!(stats.files, 2);
-        assert_eq!(stats.bytes, 4000);
+        assert_eq!(stats.files, 3);
+        assert_eq!(stats.playlists, 1);
+        assert_eq!(stats.bytes, 5000);
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(2048), "2 KiB");
         assert_eq!(format_bytes(5 * 1024 * 1024), "5.0 MiB");

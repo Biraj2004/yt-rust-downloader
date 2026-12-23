@@ -4,7 +4,7 @@
 
 Both Windows x64 release files run the same application, and both store your settings (`%LOCALAPPDATA%\YT Rust Downloader\settings.json`) and any app-managed media engines (`%LOCALAPPDATA%\YT Rust Downloader\engines`) in your Windows user profile:
 
-- **Per-user Installer (`yt-rust-downloader-<version>-windows-x64-setup.exe`) — Recommended for long-term daily use**: Installs into `%LOCALAPPDATA%\Programs\YT Rust Downloader` without administrator privileges, adds a Start Menu shortcut (and an optional Desktop shortcut), registers an uninstaller in Windows **Installed apps**, and updates cleanly in place when you run a newer setup file.
+- **Per-user Installer (`yt-rust-downloader-<version>-windows-x64-setup.exe`) — Recommended for long-term daily use**: Installs into `%LOCALAPPDATA%\Programs\YT Rust Downloader` without administrator privileges, adds a Start Menu shortcut (and optional Desktop and Uninstall shortcuts), includes a native `unins000.exe` uninstaller with the app icon, registers an uninstaller in Windows **Installed apps**, and updates cleanly in place when you run a newer setup file.
 - **Portable / Direct EXE (`yt-rust-downloader-<version>-windows-x64.exe`) — Best for no-install or on-the-go use**: Runs directly from any folder (`Downloads`, a tools folder, or a removable drive) with no installation, no shortcuts, and no Windows **Installed apps** entry. To update it, use the built-in updater or replace the `.exe` with the newer version.
 
 ## App updates
@@ -40,10 +40,10 @@ Press **Enter** inside the link field or click the primary **Download** button t
 
 - **Single downloads** show real-time track percentage, transferred bytes (`MiB / MiB`), and speed, then report the exact saved count and total bytes saved (`1 file saved (5.2 MiB)`).
 - **Large playlists (e.g. 150+ songs)** display dual progress without clutter: the active item badge (`Item 51 / 150`), the current track progress bar, and a compact overall playlist progress bar underneath showing overall completion and items handled.
-- **Smart playlist refresh**: New playlist folders use the clean playlist title. If that name is already taken, the app adds a number such as `(2)`. It identifies the playlist using `.yt-rust-playlist`, even if you rename the folder. Older ID-suffixed folders are still recognized and receive a marker when reused. Before downloading, the app checks `.yt-rust-archive` against non-empty files on disk and builds a temporary skip archive. Deleted files can be downloaded again. Keep both marker files with the folder.
+- **Smart playlist refresh & clean folders**: New playlist folders use the clean playlist title. If that name is already taken, the app adds a number such as `(2)`. Playlist identities, Windows File IDs (so renamed folders still match), track history (`registry.log`), locks (`locks/`), and temporary staging (`work/`) are all kept in `%LOCALAPPDATA%\YT Rust Downloader` on your C: drive so your Music and Video folders stay 100% media-only. Legacy `.yt-rust-playlist` and `.yt-rust-archive` files migrate automatically when reused. Before downloading, the app checks the registry against non-empty files on disk and builds a temporary skip archive so deleted files can be re-downloaded.
 - Click **Open folder** when finished to open Windows Explorer directly at the saved folder.
-- **Temporary files**: Successful playlist runs remove `.yt-rust-work`. Failed or cancelled runs retain partial files for resuming. The playlist and archive markers remain for future refreshes.
-- **Unreadable archive**: If `.yt-rust-archive` is damaged, the app stops before downloading. Restore it from a backup if possible. Removing it loses tracking for clean-named files and may cause duplicate downloads.
+- **Temporary files**: Successful runs remove the Local AppData staging directory for that folder. Failed or cancelled runs retain partial files inside `%LOCALAPPDATA%\YT Rust Downloader\work\` for resuming without cluttering your media folders.
+- **Registry health**: View live tracked item/playlist counts and registry log size anytime under **About → Local registry & staging**.
 
 ## Download tools
 

@@ -75,11 +75,14 @@ impl Source {
             (id, url)
         } else {
             let id = match (host, url.path()) {
-                ("youtu.be", path) => Some(path.trim_start_matches('/').to_owned()),
+                ("youtu.be", path) => Some(path.trim_matches('/').to_owned()),
                 (_, "/watch") => query("v"),
                 (_, path) => ["/shorts/", "/live/", "/embed/"]
                     .into_iter()
-                    .find_map(|prefix| path.strip_prefix(prefix).map(str::to_owned)),
+                    .find_map(|prefix| {
+                        path.strip_prefix(prefix)
+                            .map(|rest| rest.trim_end_matches('/').to_owned())
+                    }),
             }
             .filter(|id| valid_id(id, 11, 11))
             .ok_or("This link needs a video ID. Select Playlist for a playlist link.")?;
@@ -148,7 +151,9 @@ mod tests {
             assert!(Source::parse(invalid, false).is_err(), "{invalid}");
         }
         assert!(Source::parse("https://youtu.be/abcdefghijk?t=50", false).is_ok());
-        assert!(Source::parse("https://www.youtube.com/shorts/abcdefghijk", false).is_ok());
+        assert!(Source::parse("https://youtu.be/abcdefghijk/", false).is_ok());
+        assert!(Source::parse("https://www.youtube.com/shorts/abcdefghijk/", false).is_ok());
+        assert!(Source::parse("https://www.youtube.com/live/abcdefghijk", false).is_ok());
         assert!(Source::parse("https://youtube.com/playlist?list=RDabcdef", true).is_err());
     }
 }

@@ -116,6 +116,8 @@ fn engines_encode_and_refresh_playlist() {
 
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
+    let state = tempfile::tempdir_in(root).unwrap();
+    let state_root = state.path();
     let source = root.join("test-source.mp4");
     let ffmpeg = &tools.get(Kind::Ffmpeg).unwrap().path;
     media_file(ffmpeg, &source);
@@ -166,20 +168,22 @@ fn engines_encode_and_refresh_playlist() {
             metadata: true,
             video,
         };
-        let archive = storage::archive(dest, request.extension()).unwrap();
-        let mut cmd = download_command(&request, &tools, dest, archive.path());
+        let archive = storage::archive_in(state_root, dest, request.extension()).unwrap();
+        let work = storage::work_directory_in(state_root, dest);
+        fs::create_dir_all(&work).unwrap();
+        let mut cmd = download_command(&request, &tools, &work, archive.path());
         cmd.args([
             "--enable-file-urls",
             "--no-clean-info-json",
             "--load-info-json",
         ])
         .arg(&playlist);
-        let index = Mutex::new(storage::ArchiveIndex::load(dest).unwrap());
+        let index = Mutex::new(storage::ArchiveIndex::load_in(state_root, dest).unwrap());
         let progress = Mutex::new(Progress::default());
         let ctx = Context::default();
         let lines = Mutex::new(Vec::new());
         let result = run(&mut cmd, &AtomicBool::new(false), |line, _| {
-            process_line(line, dest, &index, &progress, &ctx);
+            process_line(line, state_root, dest, &index, &progress, &ctx);
             lines.lock().unwrap().push(line.to_owned());
         });
         assert!(
@@ -190,7 +194,9 @@ fn engines_encode_and_refresh_playlist() {
         progress.into_inner().unwrap()
     };
 
-    let dest = storage::create_playlist_folder(root, "Fixture Playlist", "PLFixture").unwrap();
+    let dest =
+        storage::create_playlist_folder_in(state_root, root, "Fixture Playlist", "PLFixture")
+            .unwrap();
     let one = entry("Fixture0001", &file_url, &thumbnail_url);
     let two = entry("Fixture0002", &file_url, &thumbnail_url);
     let collisions = tempfile::tempdir_in(root).unwrap();
@@ -272,6 +278,9 @@ fn engines_encode_and_refresh_playlist() {
             Media::Music => dest.join("Fixture Fixture0001 - Test Artist.mp3"),
             Media::Video => dest.join("Fixture Fixture0001.mkv"),
         };
+        assert!(!dest.join(".yt-rust-playlist").exists());
+        assert!(!dest.join(".yt-rust-archive").exists());
+        assert!(!dest.join(".yt-rust-work").exists());
         check_file(
             &tools.get(Kind::Ffprobe).unwrap().path,
             &file,

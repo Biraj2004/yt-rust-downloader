@@ -1,6 +1,6 @@
 use eframe::egui::{
     self, Align, Button, Color32, FontId, Frame, Layout, Margin, Pos2, Rect, Response, RichText,
-    Sense, Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Sense, Stroke, Ui, WidgetInfo, WidgetType, lerp, pos2, vec2,
 };
 
 use crate::download::Progress;
@@ -36,6 +36,16 @@ impl Action for Response {
             self
         }
     }
+}
+
+fn mix_color(a: Color32, b: Color32, t: f32) -> Color32 {
+    let t = t.clamp(0.0, 1.0);
+    Color32::from_rgba_unmultiplied(
+        lerp(f32::from(a.r())..=f32::from(b.r()), t).round() as u8,
+        lerp(f32::from(a.g())..=f32::from(b.g()), t).round() as u8,
+        lerp(f32::from(a.b())..=f32::from(b.b()), t).round() as u8,
+        lerp(f32::from(a.a())..=f32::from(b.a()), t).round() as u8,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -184,6 +194,78 @@ pub fn pill(ui: &mut Ui, text: &str, color: Color32, bg: Color32, border: Color3
         });
 }
 
+/// Crisp progress bar with smooth animated interpolation and zero overlapping white-on-pink text.
+pub fn progress_bar(
+    ui: &mut Ui,
+    id_source: impl std::hash::Hash,
+    fraction: Option<f32>,
+    height: f32,
+    fill_color: Color32,
+    right_label: Option<(&str, Color32, f32)>,
+) {
+    let ctx = ui.ctx().clone();
+    let id = ui.make_persistent_id(id_source);
+    let label_galley = right_label.map(|(text, color, min_w)| {
+        let g = ui.fonts(|fonts| {
+            fonts.layout_no_wrap(text.to_owned(), FontId::proportional(12.0), color)
+        });
+        (g, color, min_w)
+    });
+
+    let avail_w = ui.available_width();
+    let label_space = label_galley
+        .as_ref()
+        .map_or(0.0, |(g, _, min_w)| g.size().x.max(*min_w) + 10.0);
+    let row_h = label_galley
+        .as_ref()
+        .map_or(height, |(g, _, _)| height.max(g.size().y));
+    let (row_rect, _) = ui.allocate_exact_size(vec2(avail_w, row_h), Sense::hover());
+
+    let bar_w = (row_rect.width() - label_space).max(60.0);
+    let bar_rect = Rect::from_min_size(
+        pos2(row_rect.left(), row_rect.center().y - height * 0.5),
+        vec2(bar_w, height),
+    );
+    let rounding = height * 0.5;
+    let painter = ui.painter();
+
+    painter.rect(bar_rect, rounding, FIELD, Stroke::new(1.0_f32, RULE));
+
+    let inner = bar_rect.shrink(1.0);
+    if inner.width() > 2.0 && inner.height() > 1.0 {
+        if let Some(target) = fraction {
+            let clamped = target.clamp(0.0, 1.0);
+            let animated = ctx.animate_value_with_time(id, clamped, 0.14);
+            if animated > 0.004 {
+                let fill_w = (inner.width() * animated).max(inner.height());
+                let fill_rect =
+                    Rect::from_min_size(inner.min, vec2(fill_w.min(inner.width()), inner.height()));
+                painter.rect_filled(fill_rect, rounding, fill_color);
+            }
+        } else {
+            // Smooth indeterminate sweep while checking source or post-processing with FFmpeg.
+            let t = (ctx.input(|i| i.time) * 0.85) as f32;
+            let cycle = t - t.floor();
+            let travel = cycle * 1.32 - 0.32;
+            let start = travel.clamp(0.0, 1.0);
+            let end = (travel + 0.32).clamp(0.0, 1.0);
+            if end > start + 0.01 {
+                let x0 = inner.left() + inner.width() * start;
+                let x1 = inner.left() + inner.width() * end;
+                let sweep = Rect::from_min_max(pos2(x0, inner.top()), pos2(x1, inner.bottom()));
+                painter.rect_filled(sweep, rounding, fill_color.gamma_multiply(0.85));
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    if let Some((galley, color, _)) = label_galley {
+        let x = row_rect.right() - galley.size().x;
+        let y = row_rect.center().y - galley.size().y * 0.5;
+        painter.galley(pos2(x, y), galley, color);
+    }
+}
+
 pub fn banner(
     ui: &mut Ui,
     icon: Icon,
@@ -227,38 +309,41 @@ pub fn nav_button(
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
 
     let hovered = response.hovered();
-    let fill = if selected {
-        ROSE_BG
-    } else if hovered {
-        SURFACE_HOVER
-    } else {
-        RAIL
-    };
-    let stroke = if selected {
-        Stroke::new(1.0_f32, ROSE.gamma_multiply(0.42))
-    } else if hovered {
-        Stroke::new(1.0_f32, RULE)
-    } else {
-        Stroke::NONE
-    };
+    let sel_t =
+        ui.ctx()
+            .animate_bool_with_time(ui.make_persistent_id(("nav-sel", label)), selected, 0.14);
+    let hov_t = ui.ctx().animate_bool_with_time(
+        ui.make_persistent_id(("nav-hov", label)),
+        hovered && !selected,
+        0.12,
+    );
+
+    let fill = mix_color(mix_color(RAIL, SURFACE_HOVER, hov_t), ROSE_BG, sel_t);
+    let stroke_color = mix_color(
+        mix_color(Color32::TRANSPARENT, RULE, hov_t),
+        ROSE.gamma_multiply(0.45),
+        sel_t,
+    );
     let painter = ui.painter();
-    painter.rect(rect, 7.0, fill, stroke);
-    if selected {
+    painter.rect(rect, 7.0, fill, Stroke::new(1.0_f32, stroke_color));
+
+    if sel_t > 0.02 {
+        let half_h = (rect.height() * 0.5 - 8.0) * sel_t;
         let bar = Rect::from_min_max(
-            pos2(rect.left() + 3.0, rect.top() + 8.0),
-            pos2(rect.left() + 6.0, rect.bottom() - 8.0),
+            pos2(rect.left() + 3.0, rect.center().y - half_h),
+            pos2(rect.left() + 6.0, rect.center().y + half_h),
         );
-        painter.rect_filled(bar, 1.5, ROSE);
+        painter.rect_filled(bar, 1.5, ROSE.gamma_multiply(sel_t));
     }
 
-    let icon_color = if selected || hovered { ROSE } else { DIM };
+    let icon_color = mix_color(DIM, ROSE, sel_t.max(hov_t));
     icon.paint(
         ui,
         pos2(rect.left() + 14.0, rect.center().y - ICON_BOX * 0.5),
         icon_color,
     );
 
-    let text_color = if selected { ROSE } else { TEXT };
+    let text_color = mix_color(TEXT, ROSE, sel_t);
     let galley = ui.fonts(|fonts| {
         fonts.layout_no_wrap(label.to_owned(), FontId::proportional(14.0), text_color)
     });
@@ -300,6 +385,13 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, options: &[(
     let inner_w: f32 =
         labels.iter().map(|l| l.5).sum::<f32>() + gap * (labels.len().saturating_sub(1) as f32);
     let total_w = inner_w + 6.0;
+    let track_id = ui.make_persistent_id(
+        options
+            .iter()
+            .map(|(_, label)| *label)
+            .collect::<Vec<_>>()
+            .join("|"),
+    );
 
     ui.allocate_ui_with_layout(
         vec2(total_w, 31.0),
@@ -312,6 +404,8 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, options: &[(
                 .inner_margin(Margin::same(3.0))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing.x = gap;
+                    let mut segments = Vec::with_capacity(labels.len());
+                    let mut active_rect = None;
                     ui.horizontal(|ui| {
                         for (value, label, active, text_color, galley, width) in labels {
                             let (rect, response) =
@@ -325,37 +419,61 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, current: &mut T, options: &[(
                                     label,
                                 )
                             });
-                            let hovered = enabled && response.hovered();
-                            let fill = if active {
-                                ROSE_BG
-                            } else if hovered {
-                                SURFACE_HOVER
-                            } else {
-                                Color32::TRANSPARENT
-                            };
-                            let stroke = if active {
-                                Stroke::new(
-                                    1.0_f32,
-                                    ROSE.gamma_multiply(if enabled { 0.6 } else { 0.25 }),
-                                )
-                            } else {
-                                Stroke::NONE
-                            };
-                            ui.painter().rect(rect, 5.0, fill, stroke);
-                            ui.painter().galley(
-                                pos2(
-                                    rect.center().x - galley.size().x * 0.5,
-                                    rect.center().y - galley.size().y * 0.5,
-                                ),
-                                galley,
-                                text_color,
-                            );
+                            if active {
+                                active_rect = Some(rect);
+                            }
                             if enabled && response.clicked() && *current != value {
                                 *current = value;
                                 changed = true;
                             }
+                            segments.push((rect, response, active, text_color, galley));
                         }
                     });
+
+                    // Hover fills under the sliding active pill.
+                    for (rect, response, active, _, _) in &segments {
+                        if !*active && enabled && response.hovered() {
+                            ui.painter().rect_filled(*rect, 5.0, SURFACE_HOVER);
+                        }
+                    }
+
+                    // Smooth sliding active pill.
+                    if let Some(target) = active_rect {
+                        let anim_x = ui.ctx().animate_value_with_time(
+                            track_id.with("x"),
+                            target.left(),
+                            0.14,
+                        );
+                        let anim_w = ui.ctx().animate_value_with_time(
+                            track_id.with("w"),
+                            target.width(),
+                            0.14,
+                        );
+                        let pill_rect = Rect::from_min_size(
+                            pos2(anim_x, target.top()),
+                            vec2(anim_w, target.height()),
+                        );
+                        ui.painter().rect(
+                            pill_rect,
+                            5.0,
+                            ROSE_BG,
+                            Stroke::new(
+                                1.0_f32,
+                                ROSE.gamma_multiply(if enabled { 0.6 } else { 0.25 }),
+                            ),
+                        );
+                    }
+
+                    for (rect, _, _, text_color, galley) in segments {
+                        ui.painter().galley(
+                            pos2(
+                                rect.center().x - galley.size().x * 0.5,
+                                rect.center().y - galley.size().y * 0.5,
+                            ),
+                            galley,
+                            text_color,
+                        );
+                    }
                 });
         },
     );
@@ -437,17 +555,25 @@ pub fn icon_button_with_height(
     } else {
         DIM.gamma_multiply(0.5)
     };
+    let press_offset = if effective_enabled && response.is_pointer_button_down_on() {
+        0.5
+    } else {
+        0.0
+    };
     let start_x = response.rect.center().x - content_w * 0.5;
     icon.paint(
         ui,
-        pos2(start_x, response.rect.center().y - ICON_BOX * 0.5),
+        pos2(
+            start_x,
+            response.rect.center().y - ICON_BOX * 0.5 + press_offset,
+        ),
         icon_color,
     );
     if !label.is_empty() {
         ui.painter().galley(
             pos2(
                 start_x + ICON_BOX + gap,
-                response.rect.center().y - galley.size().y * 0.5,
+                response.rect.center().y - galley.size().y * 0.5 + press_offset,
             ),
             galley,
             text_color,
@@ -463,12 +589,17 @@ pub fn path_row(
     missing: bool,
     button_label: &str,
     button_enabled: bool,
-) -> Response {
+    open_enabled: bool,
+) -> (Response, Option<Response>) {
     ui.allocate_ui_with_layout(
         vec2(ui.available_width(), 34.0),
         Layout::right_to_left(Align::Center),
         |ui| {
-            let button = icon_button(ui, button_label, Icon::Folder, button_enabled, false);
+            let browse = icon_button(ui, button_label, Icon::Folder, button_enabled, false);
+            let open = open_enabled.then(|| {
+                icon_button_with_height(ui, "", Icon::External, true, false, 32.0)
+                    .on_hover_text("Open folder in Explorer")
+            });
             let box_width = ui.available_width().max(80.0);
             let border = if missing {
                 RED.gamma_multiply(0.65)
@@ -491,7 +622,7 @@ pub fn path_row(
                         .on_hover_text(hover_text);
                     });
                 });
-            button
+            (browse, open)
         },
     )
     .inner
@@ -524,7 +655,12 @@ pub fn summary(progress: &Progress) -> [Option<String>; 3] {
     ]
 }
 
-pub fn about(ui: &mut Ui, mark: egui::TextureId, updates: impl FnOnce(&mut Ui)) {
+pub fn about(
+    ui: &mut Ui,
+    mark: egui::TextureId,
+    updates: impl FnOnce(&mut Ui),
+    storage_info: impl FnOnce(&mut Ui),
+) {
     surface(ui, |ui| {
         ui.horizontal(|ui| {
             Frame::none()
@@ -598,6 +734,8 @@ pub fn about(ui: &mut Ui, mark: egui::TextureId, updates: impl FnOnce(&mut Ui)) 
 
     ui.add_space(12.0);
     updates(ui);
+    ui.add_space(12.0);
+    storage_info(ui);
     ui.add_space(12.0);
 
     ui.label(RichText::new("Credits").size(20.0).strong());
@@ -697,23 +835,19 @@ fn credit_row(ui: &mut Ui, name: &str, detail: &str, url: &str) {
     let response = response.action();
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, name));
     let hovered = response.hovered();
+    let hov_t =
+        ui.ctx()
+            .animate_bool_with_time(ui.make_persistent_id(("credit-hov", name)), hovered, 0.12);
 
     ui.painter().rect(
         rect,
         7.0,
-        if hovered { SURFACE_HOVER } else { FIELD },
-        Stroke::new(
-            1.0_f32,
-            if hovered {
-                DIM.gamma_multiply(0.55)
-            } else {
-                RULE
-            },
-        ),
+        mix_color(FIELD, SURFACE_HOVER, hov_t),
+        Stroke::new(1.0_f32, mix_color(RULE, DIM.gamma_multiply(0.55), hov_t)),
     );
 
     let max_text_width = (rect.width() - 44.0).max(40.0);
-    let name_color = if hovered { ROSE } else { TEXT };
+    let name_color = mix_color(TEXT, ROSE, hov_t);
     let name_galley = truncated_line(ui, name, 13.5, name_color, max_text_width);
     let detail_galley = truncated_line(ui, detail, 12.0, DIM, max_text_width);
 
@@ -728,7 +862,7 @@ fn credit_row(ui: &mut Ui, name: &str, detail: &str, url: &str) {
     Icon::External.paint(
         ui,
         pos2(rect.right() - 26.0, rect.center().y - ICON_BOX * 0.5),
-        if hovered { ROSE } else { DIM },
+        mix_color(DIM, ROSE, hov_t),
     );
 
     if response.on_hover_text(url).clicked() {
