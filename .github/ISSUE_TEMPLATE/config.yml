@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: User Guide & Troubleshooting
+    url: https://github.com/Biraj2004/yt-rust-downloader/blob/main/guide/USAGE.md
+    about: Check setup steps, supported formats, playlist folders, and C: drive registry FAQ before opening a ticket.
+  - name: Project Website
+    url: https://biraj2004.github.io/yt-rust-downloader/
+    about: Interactive feature tour, installation guide, and release checksums.

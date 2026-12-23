@@ -729,6 +729,14 @@ pub fn about(
                     "https://github.com/Biraj2004/yt-rust-downloader/blob/main/LICENSE",
                 ));
             }
+            if icon_button(ui, "Report an issue", Icon::Info, true, false)
+                .on_hover_text("Open GitHub Issues to report a bug or request a feature.")
+                .clicked()
+            {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(
+                    "https://github.com/Biraj2004/yt-rust-downloader/issues/new/choose",
+                ));
+            }
         });
     });
 
@@ -741,7 +749,7 @@ pub fn about(
     ui.label(RichText::new("Credits").size(20.0).strong());
     ui.add_space(7.0);
 
-    const ENGINE: [(&str, &str, &str); 4] = [
+    const ENGINE: [(&str, &str, &str); 5] = [
         (
             "yt-dlp",
             "Media & playlist retrieval engine",
@@ -759,11 +767,16 @@ pub fn about(
         ),
         (
             "Deno",
-            "YouTube JavaScript extraction runtime",
+            "Primary YouTube JS runtime (>= v2.3)",
             "https://github.com/denoland/deno",
         ),
+        (
+            "Node.js",
+            "Fallback YouTube JS runtime (>= v22)",
+            "https://nodejs.org/",
+        ),
     ];
-    const DESIGN: [(&str, &str, &str); 4] = [
+    const DESIGN: [(&str, &str, &str); 5] = [
         (
             "ytm-rs",
             "by grapedjuice · Native Rust & egui direction",
@@ -783,6 +796,11 @@ pub fn about(
             "egui / eframe",
             "by Emil Ernerfeldt · Immediate-mode Rust UI",
             "https://github.com/emilk/egui",
+        ),
+        (
+            "Inno Setup",
+            "by Jordan Russell · Per-user Windows installer",
+            "https://jrsoftware.org/isinfo.php",
         ),
     ];
 

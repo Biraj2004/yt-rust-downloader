@@ -216,7 +216,8 @@ const credits = [
     "Managed Windows FFmpeg builds",
     "https://www.gyan.dev/ffmpeg/builds/",
   ],
-  ["Deno", "JavaScript runtime for YouTube extraction", "https://deno.com/"],
+  ["Deno", "Primary JS runtime for YouTube extraction (>= v2.3)", "https://deno.com/"],
+  ["Node.js", "Fallback JS runtime (>= v22)", "https://nodejs.org/"],
   ["egui / eframe", "Native desktop UI", "https://github.com/emilk/egui"],
   [
     "Inno Setup",
@@ -1161,6 +1162,12 @@ export default function App() {
         <span className="me-auto text-ink tabular-nums">
           YT Rust Downloader · v{version}
         </span>
+        <a
+          href={REPO + "/issues/new/choose"}
+          className="inline-flex min-h-9 items-center transition-colors hover:text-rose"
+        >
+          Report an issue
+        </a>
         <a
           href={REPO + "/blob/main/LICENSE"}
           className="inline-flex min-h-9 items-center transition-colors hover:text-rose"

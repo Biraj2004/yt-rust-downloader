@@ -1,0 +1,69 @@
+name: Bug report
+description: Report a crash, download failure, UI glitch, or Windows PATH/installer issue
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting an issue! Please remove private file paths, account details, or private links before submitting.
+        For general setup help, see the [User Guide](https://github.com/Biraj2004/yt-rust-downloader/blob/main/guide/USAGE.md).
+  - type: input
+    id: app_version
+    attributes:
+      label: App version
+      description: Shown in the bottom-left sidebar or the About tab (e.g., 1.0.10)
+      placeholder: "1.0.10"
+    validations:
+      required: true
+  - type: dropdown
+    id: install_type
+    attributes:
+      label: Installation method
+      options:
+        - Windows Setup Installer (setup.exe)
+        - Portable Executable (.exe)
+        - Rustyard
+        - Built from source
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Download mode / tab
+      options:
+        - Music (Single)
+        - Music (Playlist)
+        - Video (Single)
+        - Video (Playlist)
+        - Tools / PATH Setup
+        - About / App Updater
+        - Startup / Window UI
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe what went wrong and what you expected to happen.
+    validations:
+      required: true
+  - type: input
+    id: test_link
+    attributes:
+      label: Public test link (optional)
+      description: If a specific public YouTube/YouTube Music URL failed, share a public link (never private/personal URLs).
+      placeholder: "https://www.youtube.com/watch?v=..."
+  - type: textarea
+    id: environment
+    attributes:
+      label: Tool versions & Windows info
+      description: Check the Tools tab (yt-dlp, FFmpeg, FFprobe, Deno/Node.js) and paste any error details (you can use "Copy error" in the error box).
+      placeholder: |
+        - Windows version: Windows 11 24H2 / Windows 10 22H2
+        - yt-dlp: ...
+        - FFmpeg: ...
+        - Deno / Node.js: ...
+        - Diagnostic message: ...
+    validations:
+      required: true

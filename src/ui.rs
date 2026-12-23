@@ -1500,6 +1500,40 @@ impl App {
                             .wrap()
                             .selectable(true),
                         );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .link(RichText::new("Copy error details").color(TEXT).size(12.0))
+                                .action()
+                                .clicked()
+                            {
+                                let summary = format!(
+                                    "YT Rust Downloader v{} ({}{})\n{}",
+                                    env!("CARGO_PKG_VERSION"),
+                                    match task.media {
+                                        Media::Music => "Music",
+                                        Media::Video => "Video",
+                                    },
+                                    if task.playlist { " playlist" } else { "" },
+                                    progress.diagnostic
+                                );
+                                ui.ctx().copy_text(summary);
+                                self.message =
+                                    "Error summary copied to clipboard. Redact any private link before pasting."
+                                        .into();
+                            }
+                            ui.label(RichText::new("·").color(DIM).size(12.0));
+                            if ui
+                                .link(RichText::new("Report an issue").color(ROSE).size(12.0))
+                                .action()
+                                .on_hover_text("Opens GitHub Issues bug report form.")
+                                .clicked()
+                            {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(
+                                    "https://github.com/Biraj2004/yt-rust-downloader/issues/new?template=bug_report.yml",
+                                ));
+                            }
+                        });
                     });
             }
         });

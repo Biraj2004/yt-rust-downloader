@@ -1,0 +1,23 @@
+name: Feature request
+description: Suggest an improvement or new capability for YT Rust Downloader
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for suggesting an improvement! Remember YT Rust Downloader aims to stay focused, lightweight, and free of bloat.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the workflow gap or friction you experienced.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: How should it work in Music, Video, Tools, or About?
+    validations:
+      required: true

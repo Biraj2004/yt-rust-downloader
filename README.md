@@ -8,6 +8,7 @@
   <a href="https://github.com/Biraj2004/yt-rust-downloader/releases">Releases</a> ·
   <a href="guide/USAGE.md">User guide</a> ·
   <a href="guide/BUILD.md">Build from source</a> ·
+  <a href="https://github.com/Biraj2004/yt-rust-downloader/issues/new/choose">Report an issue</a> ·
   <a href="LICENSE">MIT</a>
 </p>
 
@@ -56,11 +57,18 @@ Prefer setting up or updating the full toolchain from Windows Terminal / CMD (in
 - **Safe & verified**: Verifies official SHA-256 checksums + binary headers, installs system tools under `%ProgramData%\YT-Downloader-Tools`, prepends ahead of older copies, and preserves `REG_EXPAND_SZ` (`%SystemRoot%`, `%USERPROFILE%`, etc.).
 - **CLI flags**: `--audit` (read-only status check), `--all`, `--path-only`, `--tools ytdlp,ffmpeg,deno,node,app`, `--user-path`, `--system-path`, `--yes`.
 
+## Support & Reporting Issues
+
+Encountered a crash, failed download, or Windows setup issue?
+
+- Check the [User guide](guide/USAGE.md) for format, playlist registry, and tool setup notes.
+- Open **About -> Report an issue** inside the app (or click **Copy error details** on any download error card), or file a structured report directly via [GitHub Issues](https://github.com/Biraj2004/yt-rust-downloader/issues/new/choose). Please redact personal file paths or private URLs before posting.
+
 ## Credits & Open Source
 
 - **Author & Maintainer**: [Biraj Sarkar](https://github.com/Biraj2004) — creator of YT Rust Downloader and [simple-ytmusic-downloader](https://github.com/Biraj2004/simple-ytmusic-downloader) (which shaped the playlist ID archive and Windows FFmpeg workflows).
 - **Inspiration**: [ytm-rs](https://github.com/grapedjuice/ytm-rs) by `grapedjuice` (native Rust + `egui` architecture, low-memory philosophy, and visual direction) and [Seal](https://github.com/JunkFood02/Seal) by `JunkFood02` (focused audio/video downloader experience).
-- **Media Engines & Runtimes**: [yt-dlp](https://github.com/yt-dlp/yt-dlp) (media retrieval), [FFmpeg and FFprobe](https://ffmpeg.org/) (encoding, muxing, and tagging), [Gyan Doshi](https://www.gyan.dev/ffmpeg/builds/) (verified Windows FFmpeg builds), and [Deno](https://github.com/denoland/deno) (YouTube JavaScript runtime).
-- **Desktop & Packaging**: [egui and eframe](https://github.com/emilk/egui) by Emil Ernerfeldt (immediate-mode desktop UI) and [Inno Setup](https://jrsoftware.org/inno-setup/) (optional Windows installer).
+- **Media Engines & Runtimes**: [yt-dlp](https://github.com/yt-dlp/yt-dlp) (media retrieval), [FFmpeg and FFprobe](https://ffmpeg.org/) (encoding, muxing, and tagging), [Gyan Doshi](https://www.gyan.dev/ffmpeg/builds/) (verified Windows FFmpeg builds), [Deno](https://github.com/denoland/deno) (primary YouTube JavaScript runtime `>= v2.3`), and [Node.js](https://nodejs.org/) (fallback runtime `>= v22`).
+- **Desktop & Packaging**: [egui and eframe](https://github.com/emilk/egui) by Emil Ernerfeldt (immediate-mode desktop UI) and [Inno Setup](https://jrsoftware.org/inno-setup/) by Jordan Russell (per-user Windows installer).
 
 See [Dependency licenses](guide/THIRD_PARTY.md) and [MIT License](LICENSE).
