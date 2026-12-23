@@ -47,6 +47,14 @@ Music and Video remember separate save folders. Media filenames and new playlist
 
 If any media engine is missing on first run, open **Tools** and click **Set up missing tools** to install SHA-256 verified builds into Local AppData. Systems with `yt-dlp`, `FFmpeg`, `FFprobe`, and `Deno` or `Node.js` on Windows PATH are detected automatically.
 
+### Command-line multi-tool setup script (Windows)
+
+Prefer setting up or updating the full toolchain from Windows Terminal / CMD (including configuring Windows User `Path` cleanly)? Run [`scripts/Win_Install_YT_Downloader_Tools_And_Set_Env_Path.bat`](scripts/Win_Install_YT_Downloader_Tools_And_Set_Env_Path.bat).
+
+- **All 5 suite tools covered**: `yt-dlp`, `FFmpeg Suite` (`ffmpeg`, `ffprobe`, `ffplay`), `Deno` (`>= 2.3.0`), `Node.js LTS` (`>= 22.0.0`), and `YT Rust Downloader`.
+- **Safe & verified**: Runs a read-only audit first, requires `Y`/`N` confirmation before modifying disk or registry, verifies official SHA-256 checksums + binary headers, and preserves `REG_EXPAND_SZ` (`%USERPROFILE%`, etc.) inside `HKCU\Environment\Path`.
+- **CLI flags**: `--audit` (read-only status check), `--all`, `--path-only`, `--tools ytdlp,ffmpeg,deno,node,app`, `--yes`.
+
 ## Credits & Open Source
 
 - **Author & Maintainer**: [Biraj Sarkar](https://github.com/Biraj2004) — creator of YT Rust Downloader and [simple-ytmusic-downloader](https://github.com/Biraj2004/simple-ytmusic-downloader) (which shaped the playlist ID archive and Windows FFmpeg workflows).
