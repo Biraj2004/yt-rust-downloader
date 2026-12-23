@@ -35,10 +35,10 @@ fn gnu_windres() -> PathBuf {
             .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("pe-x86-64"))
     };
     for candidate in [
-        Path::new("x86_64-w64-mingw32-windres.exe"),
-        Path::new("windres.exe"),
         Path::new(r"C:\msys64\ucrt64\bin\windres.exe"),
         Path::new(r"C:\msys64\mingw64\bin\windres.exe"),
+        Path::new("x86_64-w64-mingw32-windres.exe"),
+        Path::new("windres.exe"),
     ] {
         if supports_x64(candidate) {
             return candidate.to_path_buf();

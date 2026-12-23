@@ -32,6 +32,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: windows-2022
     timeout-minutes: 35
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     outputs:
       release: ${{ steps.plan.outputs.release }}
       version: ${{ steps.plan.outputs.version }}
@@ -60,6 +64,13 @@ jobs:
       - name: Verify and collect Windows assets
         if: steps.plan.outputs.release == 'true'
         run: ./.github/scripts/release.ps1 -Phase Package -OutputDirectory $env:RELEASE_DIR
+      - name: Attest Windows release binaries
+        if: steps.plan.outputs.release == 'true'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            ${{ env.RELEASE_DIR }}/assets/yt-rust-downloader-${{ steps.plan.outputs.version }}-windows-x64.exe
+            ${{ env.RELEASE_DIR }}/assets/yt-rust-downloader-${{ steps.plan.outputs.version }}-windows-x64-setup.exe
       - uses: actions/upload-artifact@v4
         if: steps.plan.outputs.release == 'true'
         with:

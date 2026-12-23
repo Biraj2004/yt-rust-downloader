@@ -938,14 +938,28 @@ function Get-OnlineReleaseInfo {
                 } else {
                     $null
                 }
+                $digestHex = $null
+                if (-not $sumUrl) {
+                    $relJson = Invoke-HttpText -Url "https://api.github.com/repos/GyanD/codexffmpeg/releases/tags/$tag" -TimeoutSec 12
+                    if ($relJson) {
+                        try {
+                            $relObj = $relJson | ConvertFrom-Json
+                            $matchAsset = $relObj.assets | Where-Object { $_.name -eq $asset } | Select-Object -First 1
+                            if ($matchAsset -and $matchAsset.digest -match '^sha256:([A-Fa-f0-9]{64})$') {
+                                $digestHex = $Matches[1].ToLowerInvariant()
+                            }
+                        } catch { }
+                    }
+                }
                 return [PSCustomObject]@{
-                    Version     = $ver
-                    Tag         = $tag
-                    Label       = "$ver (GyanD/codexffmpeg)"
-                    AssetName   = $asset
-                    DownloadUrl = "https://github.com/GyanD/codexffmpeg/releases/download/$tag/$asset"
-                    ChecksumUrl = $sumUrl
-                    Kind        = 'zip'
+                    Version        = $ver
+                    Tag            = $tag
+                    Label          = "$ver (GyanD/codexffmpeg)"
+                    AssetName      = $asset
+                    DownloadUrl    = "https://github.com/GyanD/codexffmpeg/releases/download/$tag/$asset"
+                    ChecksumUrl    = $sumUrl
+                    ChecksumDigest = $digestHex
+                    Kind           = 'zip'
                 }
             }
             if ($gyanVer) {
@@ -1441,24 +1455,25 @@ function Install-OrUpdateTool {
         return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "Downloaded file failed binary header check ($($online.Kind))."; TargetDir = $targetDir }
     }
 
-    # Strict SHA-256 verification when publisher provides checksum
+    # Strict SHA-256 verification required for all downloads (never bypass checksum verification)
+    $expectedHash = $null
     if ($dlChecksumUrl) {
         $sumText = Invoke-HttpText -Url $dlChecksumUrl -TimeoutSec 12
-        if (-not $sumText) {
-            return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "Checksum download failed ($dlChecksumUrl). Refusing unverified binary."; TargetDir = $targetDir }
+        if ($sumText) {
+            $expectedHash = Parse-Sha256Text -Text $sumText -AssetName $dlAssetName
         }
-        $expectedHash = Parse-Sha256Text -Text $sumText -AssetName $dlAssetName
-        if (-not $expectedHash) {
-            return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "Could not parse SHA-256 hash from publisher checksum."; TargetDir = $targetDir }
-        }
-        $actualHash = (Get-FileHash -LiteralPath $dlFile -Algorithm SHA256).Hash.ToLowerInvariant()
-        if ($actualHash -ne $expectedHash) {
-            return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "SHA-256 mismatch! Expected $expectedHash, got $actualHash"; TargetDir = $targetDir }
-        }
-        Write-Host (" [VERIFY] SHA-256 verified ($($actualHash.Substring(0, 16))...)") -ForegroundColor Green
-    } else {
-        Write-Host ' [WARNING] No upstream SHA-256 feed on fallback endpoint; proceeding with HTTPS + magic header verification.' -ForegroundColor Yellow
     }
+    if (-not $expectedHash -and (-not $useInnoSetup) -and $online.ChecksumDigest -and ($online.ChecksumDigest -match '^[A-Fa-f0-9]{64}$')) {
+        $expectedHash = $online.ChecksumDigest.ToLowerInvariant()
+    }
+    if (-not $expectedHash) {
+        return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "Missing or unparseable SHA-256 checksum for $dlAssetName. Refusing unverified binary."; TargetDir = $targetDir }
+    }
+    $actualHash = (Get-FileHash -LiteralPath $dlFile -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($actualHash -ne $expectedHash) {
+        return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "SHA-256 mismatch! Expected $expectedHash, got $actualHash"; TargetDir = $targetDir }
+    }
+    Write-Host (" [VERIFY] SHA-256 verified ($($actualHash.Substring(0, 16))...)") -ForegroundColor Green
 
     # Stage & install atomically
     if ($useInnoSetup) {
