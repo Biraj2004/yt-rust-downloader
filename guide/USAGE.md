@@ -2,16 +2,16 @@
 
 ## Which download to choose
 
-Both Windows x64 release files run the same application, and both store your settings (`%LOCALAPPDATA%\YT Rust Downloader\settings.json`) and any app-managed media engines (`%LOCALAPPDATA%\YT Rust Downloader\engines`) in your Windows user profile:
+Both Windows x64 release files run the same application, and both store your settings (`C:\Users\<Username>\AppData\Local\YT Rust Downloader\settings.json`), playlist registry/staging (`C:\Users\<Username>\AppData\Local\YT Rust Downloader\`), and any app-managed media engines (`C:\Users\<Username>\AppData\Local\YT Rust Downloader\engines\`) in your Windows user profile (`%LOCALAPPDATA%\YT Rust Downloader\`). Downloaded Music and Video files default to `C:\Users\<Username>\Downloads\` until you choose custom destination folders:
 
-- **Per-user Installer (`yt-rust-downloader-<version>-windows-x64-setup.exe`) — Recommended for long-term daily use**: Installs into `%LOCALAPPDATA%\Programs\YT Rust Downloader` without administrator privileges, adds a Start Menu shortcut (and optional Desktop and Uninstall shortcuts), includes a native `unins000.exe` uninstaller with the app icon, registers an uninstaller in Windows **Installed apps**, and updates cleanly in place when you run a newer setup file.
+- **Per-user Installer (`yt-rust-downloader-<version>-windows-x64-setup.exe`) — Recommended for long-term daily use**: Displays the full destination path during setup and installs into `C:\Users\<Username>\AppData\Local\Programs\YT Rust Downloader\` (`%LOCALAPPDATA%\Programs\YT Rust Downloader\`) without administrator privileges. Keeping this default installation location is strongly recommended for compatibility with in-app auto-updates and companion tool scripts. It adds a Start Menu shortcut (and optional Desktop and Uninstall shortcuts), includes a native `unins000.exe` uninstaller with the app icon, registers in Windows **Installed apps**, and updates cleanly in place at that same path when you run a newer setup file or use auto-update.
 - **Portable / Direct EXE (`yt-rust-downloader-<version>-windows-x64.exe`) — Best for no-install or on-the-go use**: Runs directly from any folder (`Downloads`, a tools folder, or a removable drive) with no installation, no shortcuts, and no Windows **Installed apps** entry. To update it, use the built-in updater or replace the `.exe` with the newer version.
 
 ## App updates
 
 The app checks [GitHub Releases](https://github.com/Biraj2004/yt-rust-downloader/releases) at startup (and on demand via **About → Check for updates**). When a newer version is available:
 
-- **Installed app**: Click **Install update** to download and verify the installer. The app closes and launches setup to update the installed copy. Your settings remain in Local AppData.
+- **Installed app**: Click **Install update** to download and verify the installer. The app closes and launches setup silently to update the existing installation folder in place (default: `C:\Users\<Username>\AppData\Local\Programs\YT Rust Downloader\`). Your settings and data in `C:\Users\<Username>\AppData\Local\YT Rust Downloader\` remain untouched.
 - **Portable EXE**: Click **Update portable EXE** in About or **Update EXE** on the banner. The app verifies and launches the new executable, then attempts to remove the previous copy. The app folder must be writable. If it is not, download the release manually or use the installer.
 
 ## First run

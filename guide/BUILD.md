@@ -17,7 +17,7 @@ pwsh -File packaging/package.ps1 -Portable
 
 This writes the standalone direct-run Windows x64 executable (`yt-rust-downloader-<version>-windows-x64.exe`), its `.sha256` checksum, and the third-party license notice under `executables/`. It runs directly from any writable or read-only location without installation. Both the portable EXE and the installed app store downloaded tools and preferences in Windows Local AppData (`%LOCALAPPDATA%\YT Rust Downloader`). The binaries are unsigned, and local packages use the version in `Cargo.toml`.
 
-To build the optional per-user Inno Setup installer (`dist/yt-rust-downloader-<version>-windows-x64-setup.exe`), run the script without `-Portable`. Set `-Compiler C:\path\to\ISCC.exe` if Inno Setup is outside standard install folders. The installer places the app in `%LOCALAPPDATA%\Programs\YT Rust Downloader`, adds Start Menu (and optional Desktop) shortcuts, and registers an uninstaller in Windows **Installed apps**.
+To build the optional per-user Inno Setup installer (`dist/yt-rust-downloader-<version>-windows-x64-setup.exe`), run the script without `-Portable`. Set `-Compiler C:\path\to\ISCC.exe` if Inno Setup is outside standard install folders. The installer always displays the full destination path (`DisableDirPage=no`, `AlwaysShowDirOnReadyPage=yes`) and defaults to `C:\Users\<Username>\AppData\Local\Programs\YT Rust Downloader\` (`%LOCALAPPDATA%\Programs\YT Rust Downloader\`), adds Start Menu (and optional Desktop) shortcuts, and registers an uninstaller (`unins000.exe`) in Windows **Installed apps** that in-app auto-updates reuse automatically.
 
 ## Automated releases
 

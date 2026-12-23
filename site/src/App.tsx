@@ -894,11 +894,20 @@ export default function App() {
                       Per-user Installer
                     </div>
                     <p className="mt-2 text-sm text-muted">
-                      Installs cleanly into Local AppData without admin rights,
-                      registers Start Menu shortcuts and Windows Installed apps,
-                      includes a native{" "}
+                      Installs into{" "}
+                      <code className="text-ink">
+                        %LOCALAPPDATA%\Programs\YT Rust Downloader
+                      </code>{" "}
+                      (full path shown in setup; recommended default) without
+                      admin rights, registers Start Menu shortcuts and Windows
+                      Installed apps, includes a native{" "}
                       <code className="text-ink">unins000.exe</code>{" "}
-                      uninstaller with app icon, and upgrades silently in-app.
+                      uninstaller, and auto-updates in place while settings stay
+                      in{" "}
+                      <code className="text-ink">
+                        %LOCALAPPDATA%\YT Rust Downloader
+                      </code>
+                      .
                     </p>
                   </div>
                   <div className="rounded-xl border border-rule bg-surface p-4">

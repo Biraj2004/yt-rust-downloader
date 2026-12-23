@@ -16,6 +16,8 @@ AppSupportURL=https://biraj2004.github.io/yt-rust-downloader/
 AppUpdatesURL=https://github.com/Biraj2004/yt-rust-downloader/releases
 AppComments=Native Windows YouTube music and video downloader with media-only folders
 DefaultDirName={localappdata}\Programs\{#AppName}
+DisableDirPage=no
+AlwaysShowDirOnReadyPage=yes
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 Uninstallable=yes
@@ -60,6 +62,10 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; IconFilename: "{a
 Type: filesandordirs; Name: "{localappdata}\YT Rust Downloader\locks"
 Type: filesandordirs; Name: "{localappdata}\YT Rust Downloader\work"
 Type: filesandordirs; Name: "{localappdata}\YT Rust Downloader\update"
+
+[Messages]
+SelectDirDesc=Where should {#AppName} be installed?
+SelectDirLabel3=Setup will install {#AppName} into the following default folder (full path shown below). Keeping this default location is recommended for seamless in-app auto-updates and companion tool compatibility.
 
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "Launch {#AppName}"; Flags: nowait postinstall

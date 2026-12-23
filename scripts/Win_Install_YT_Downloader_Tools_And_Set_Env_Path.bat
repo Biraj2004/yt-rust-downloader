@@ -638,6 +638,8 @@ function Get-ManagedToolCatalog {
         $nodeDir       = $sysNodeDir
         $appInstallDir = if (Test-Path -LiteralPath (Join-Path $appProgramSystem 'yt-rust-downloader.exe')) {
             $appProgramSystem
+        } elseif (Test-Path -LiteralPath (Join-Path $appProgramUser 'yt-rust-downloader.exe')) {
+            $appProgramUser
         } else {
             $sysAppDir
         }
@@ -652,7 +654,7 @@ function Get-ManagedToolCatalog {
         } elseif (Test-Path -LiteralPath (Join-Path $appProgramSystem 'yt-rust-downloader.exe')) {
             $appProgramSystem
         } else {
-            $appPortableDir
+            $appProgramUser
         }
     }
 
@@ -1004,14 +1006,18 @@ function Get-OnlineReleaseInfo {
             if (-not $tag) { return $null }
             $ver = $tag.TrimStart('v')
             $asset = "yt-rust-downloader-$ver-windows-x64.exe"
+            $setupAsset = "yt-rust-downloader-$ver-windows-x64-setup.exe"
             return [PSCustomObject]@{
-                Version     = $ver
-                Tag         = $tag
-                Label       = $ver
-                AssetName   = $asset
-                DownloadUrl = "https://github.com/Biraj2004/yt-rust-downloader/releases/download/$tag/$asset"
-                ChecksumUrl = "https://github.com/Biraj2004/yt-rust-downloader/releases/download/$tag/$asset.sha256"
-                Kind        = 'exe'
+                Version          = $ver
+                Tag              = $tag
+                Label            = $ver
+                AssetName        = $asset
+                DownloadUrl      = "https://github.com/Biraj2004/yt-rust-downloader/releases/download/$tag/$asset"
+                ChecksumUrl      = "https://github.com/Biraj2004/yt-rust-downloader/releases/download/$tag/$asset.sha256"
+                SetupAssetName   = $setupAsset
+                SetupDownloadUrl = "https://github.com/Biraj2004/yt-rust-downloader/releases/download/$tag/$setupAsset"
+                SetupChecksumUrl = "https://github.com/Biraj2004/yt-rust-downloader/releases/download/$tag/$setupAsset.sha256"
+                Kind             = 'exe'
             }
         }
     }
@@ -1222,7 +1228,7 @@ function Show-AuditReport {
             Write-Host ("     [WARNING] Missing companion binary/file(s): $($item.MissingCompanions -join ', ')") -ForegroundColor Yellow
         }
         $sysRegHint = if ($script:SysRegInHkcu) { "HKCU\$($script:SysRegSubKey)" } else { 'HKLM\...\Environment' }
-        if ($item.SystemOverride -and $script:TargetScope -eq 'User') {
+        if ($item.SystemOverride -and $script:TargetScope -eq 'User' -and ($item.InUserPath -or $item.NeedsBinaryAction)) {
             Write-Host '     [WARNING] HKLM System PATH contains an older/external copy that overrides User PATH precedence.' -ForegroundColor Yellow
         } elseif ($item.SystemOverride -and $script:TargetScope -eq 'Machine') {
             Write-Host '     [NOTE] Existing System PATH copy detected; updating/prepending will take precedence ahead of it.' -ForegroundColor Yellow
@@ -1245,6 +1251,119 @@ function Show-AuditReport {
 # -----------------------------------------------------------------------------
 # 5. Atomic Install / Update & PATH Configuration Engine
 # -----------------------------------------------------------------------------
+function Refresh-SessionPathFromRegistry {
+    $sysState  = Get-RegistryPathState -Scope 'Machine'
+    $userState = Get-RegistryPathState -Scope 'User'
+    $sysExp  = @($sysState.Segments  | ForEach-Object { Expand-RegPathSegment $_ } | Where-Object { $_ })
+    $userExp = @($userState.Segments | ForEach-Object { Expand-RegPathSegment $_ } | Where-Object { $_ })
+    $procList = New-Object System.Collections.Generic.List[string]
+    $seenProc = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($s in $sysExp)  { if ($seenProc.Add($s)) { [void]$procList.Add($s) } }
+    foreach ($u in $userExp) { if ($seenProc.Add($u)) { [void]$procList.Add($u) } }
+    $env:Path = ($procList -join ';')
+}
+
+function Invoke-NativeToolUpdate {
+    param(
+        [Parameter(Mandatory)]$AuditItem,
+        [Parameter(Mandatory)]$Online
+    )
+    if ($script:CustomRoot -or -not $AuditItem.Found -or -not $AuditItem.InstallDirFound) {
+        return $null
+    }
+
+    $t       = $AuditItem.Tool
+    $instDir = $AuditItem.InstallDirFound
+    $exePath = $AuditItem.Found.Primary.Exe
+
+    # 1. WinGet-managed package update in place (preserves WinGet default folder & PATH ownership)
+    if ($instDir -like '*\Microsoft\WinGet\Packages\*' -and (Get-Command 'winget.exe' -ErrorAction SilentlyContinue)) {
+        $pkgId = switch ($t.Id) {
+            'ytdlp'  { if ($instDir -like '*\yt-dlp.yt-dlp*') { 'yt-dlp.yt-dlp' } }
+            'ffmpeg' { if ($instDir -like '*\Gyan.FFmpeg*')   { 'Gyan.FFmpeg' } }
+            'deno'   { if ($instDir -like '*\DenoLand.Deno*') { 'DenoLand.Deno' } }
+        }
+        if ($pkgId) {
+            Write-Host (" [NATIVE] Updating $($t.Name) in place via WinGet ($pkgId)...") -ForegroundColor Cyan
+            $prevPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $wgArgs = @('upgrade', '--id', $pkgId, '--exact', '--accept-package-agreements', '--accept-source-agreements')
+                if ($pkgId -eq 'yt-dlp.yt-dlp') { $wgArgs += '--skip-dependencies' }
+                & winget.exe @wgArgs
+                $wgCode = $LASTEXITCODE
+                if ($wgCode -ne 0 -and $pkgId -eq 'yt-dlp.yt-dlp') {
+                    & winget.exe upgrade --id $pkgId --exact --accept-package-agreements --accept-source-agreements
+                    $wgCode = $LASTEXITCODE
+                }
+            } finally {
+                $ErrorActionPreference = $prevPref
+            }
+            if ($wgCode -eq 0) {
+                Refresh-SessionPathFromRegistry
+                return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Installed'; Message = "Updated via WinGet ($pkgId)"; TargetDir = $null }
+            }
+            Write-Host (" [WARNING] WinGet upgrade exited with code $wgCode; falling back to direct update.") -ForegroundColor Yellow
+        }
+    }
+
+    # 2. pip / standalone yt-dlp self-update in place
+    if ($t.Id -eq 'ytdlp') {
+        if ($instDir -like '*\Python*\Scripts*') {
+            $pyRoot = Split-Path -Parent $instDir
+            $pyExe  = Join-Path $pyRoot 'python.exe'
+            if (Test-Path -LiteralPath $pyExe) {
+                Write-Host " [NATIVE] Updating yt-dlp in place via Python pip..." -ForegroundColor Cyan
+                $prevPref = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                try {
+                    & "$pyExe" -m pip install --upgrade yt-dlp
+                    $pipCode = $LASTEXITCODE
+                } finally {
+                    $ErrorActionPreference = $prevPref
+                }
+                if ($pipCode -eq 0) {
+                    return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Installed'; Message = "Updated via pip in $instDir"; TargetDir = $null }
+                }
+            }
+        } elseif (-not ($instDir -ieq (Expand-RegPathSegment $t.InstallDir))) {
+            Write-Host " [NATIVE] Updating standalone yt-dlp in place via yt-dlp -U..." -ForegroundColor Cyan
+            $prevPref = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                & "$exePath" -U
+                $ytCode = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevPref
+            }
+            if ($ytCode -eq 0) {
+                return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Installed'; Message = "Self-updated in $instDir"; TargetDir = $null }
+            }
+        }
+    }
+
+    # 3. nvm4w Node.js update in place (preserves C:\nvm4w\nodejs symlink)
+    if ($t.Id -eq 'node' -and $env:NVM_SYMLINK -and ($instDir -ieq (Normalize-PathSegment $env:NVM_SYMLINK)) -and (Get-Command 'nvm.exe' -ErrorAction SilentlyContinue)) {
+        Write-Host (" [NATIVE] Installing and activating Node.js v$($Online.Version) via nvm4w...") -ForegroundColor Cyan
+        $prevPref = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            & nvm.exe install $Online.Version
+            $n1 = $LASTEXITCODE
+            & nvm.exe use $Online.Version
+            $n2 = $LASTEXITCODE
+        } finally {
+            $ErrorActionPreference = $prevPref
+        }
+        if ($n1 -eq 0 -and $n2 -eq 0) {
+            return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Installed'; Message = "Activated Node v$($Online.Version) via nvm4w"; TargetDir = $null }
+        }
+        Write-Host " [WARNING] nvm4w update failed; falling back to direct archive install." -ForegroundColor Yellow
+    }
+
+    return $null
+}
+
 function Install-OrUpdateTool {
     param(
         [Parameter(Mandatory)]$AuditItem,
@@ -1258,6 +1377,11 @@ function Install-OrUpdateTool {
     }
     if (-not $online) {
         return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = 'Could not resolve official release metadata online.'; TargetDir = $null }
+    }
+
+    $nativeResult = Invoke-NativeToolUpdate -AuditItem $AuditItem -Online $online
+    if ($nativeResult) {
+        return $nativeResult
     }
 
     # If installed in non-writable System Program Files and not custom root, avoid blind write failure unless user-writable
@@ -1289,13 +1413,27 @@ function Install-OrUpdateTool {
         }
     }
 
+    $appDefaultDir = Join-Path $script:LocalAppData 'Programs\YT Rust Downloader'
+    $useInnoSetup  = ($t.Id -eq 'app') -and (-not $script:CustomRoot) -and $online.SetupDownloadUrl -and (
+        ($targetDir -ieq $appDefaultDir) -or
+        ($AuditItem.InstallDirFound -and (Test-Path -LiteralPath (Join-Path $AuditItem.InstallDirFound 'unins000.exe')))
+    )
+    if ($useInnoSetup -and $AuditItem.InstallDirFound -and (Test-Path -LiteralPath (Join-Path $AuditItem.InstallDirFound 'unins000.exe'))) {
+        $targetDir = $AuditItem.InstallDirFound
+        $targetExe = Join-Path $targetDir $t.ExeName
+    }
+
+    $dlAssetName   = if ($useInnoSetup) { $online.SetupAssetName } else { $online.AssetName }
+    $dlUrl         = if ($useInnoSetup) { $online.SetupDownloadUrl } else { $online.DownloadUrl }
+    $dlChecksumUrl = if ($useInnoSetup) { $online.SetupChecksumUrl } else { $online.ChecksumUrl }
+
     $workDir = Join-Path $TempRoot $t.Id
     New-Item -ItemType Directory -Path $workDir -Force | Out-Null
-    $dlFile  = Join-Path $workDir $online.AssetName
+    $dlFile  = Join-Path $workDir $dlAssetName
 
-    Write-Host (" [DOWNLOAD] $($t.Name) v$($online.Version) <- $($online.DownloadUrl)") -ForegroundColor White
-    if (-not (Invoke-FileDownload -Url $online.DownloadUrl -Destination $dlFile)) {
-        return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "Download failed from $($online.DownloadUrl)"; TargetDir = $targetDir }
+    Write-Host (" [DOWNLOAD] $($t.Name) v$($online.Version) <- $dlUrl") -ForegroundColor White
+    if (-not (Invoke-FileDownload -Url $dlUrl -Destination $dlFile)) {
+        return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "Download failed from $dlUrl"; TargetDir = $targetDir }
     }
 
     # Header sanity check ('MZ' for .exe, 'PK' for .zip)
@@ -1304,12 +1442,12 @@ function Install-OrUpdateTool {
     }
 
     # Strict SHA-256 verification when publisher provides checksum
-    if ($online.ChecksumUrl) {
-        $sumText = Invoke-HttpText -Url $online.ChecksumUrl -TimeoutSec 12
+    if ($dlChecksumUrl) {
+        $sumText = Invoke-HttpText -Url $dlChecksumUrl -TimeoutSec 12
         if (-not $sumText) {
-            return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "Checksum download failed ($($online.ChecksumUrl)). Refusing unverified binary."; TargetDir = $targetDir }
+            return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "Checksum download failed ($dlChecksumUrl). Refusing unverified binary."; TargetDir = $targetDir }
         }
-        $expectedHash = Parse-Sha256Text -Text $sumText -AssetName $online.AssetName
+        $expectedHash = Parse-Sha256Text -Text $sumText -AssetName $dlAssetName
         if (-not $expectedHash) {
             return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "Could not parse SHA-256 hash from publisher checksum."; TargetDir = $targetDir }
         }
@@ -1323,6 +1461,20 @@ function Install-OrUpdateTool {
     }
 
     # Stage & install atomically
+    if ($useInnoSetup) {
+        Write-Host (" [SETUP] Running verified Inno Setup installer -> $targetDir") -ForegroundColor White
+        $setupArgs = @('/VERYSILENT', '/SP-', '/CLOSEAPPLICATIONS', '/NORESTART', "/DIR=`"$targetDir`"")
+        $proc = Start-Process -FilePath $dlFile -ArgumentList $setupArgs -Wait -PassThru
+        if ($proc.ExitCode -ne 0) {
+            return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "Setup exited with code $($proc.ExitCode)."; TargetDir = $targetDir }
+        }
+        if (-not (Test-Path -LiteralPath $targetExe)) {
+            return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Failed'; Message = "Expected $targetExe was not present after setup."; TargetDir = $targetDir }
+        }
+        Write-Host (" [INSTALLED] $($t.Name) -> $targetExe") -ForegroundColor Green
+        return [PSCustomObject]@{ Id = $t.Id; Outcome = 'Installed'; Message = "Installed v$($online.Version) -> $targetExe"; TargetDir = $targetDir }
+    }
+
     New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
 
     if ($online.Kind -eq 'exe') {
