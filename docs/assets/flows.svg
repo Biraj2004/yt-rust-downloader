@@ -15,20 +15,20 @@
     <text x="380" y="65">Worker &amp; Job Object</text>
     <text x="630" y="65">yt-dlp + Deno</text>
     <text x="630" y="180">FFmpeg &amp; FFprobe</text>
-    <text x="380" y="180">Destination &amp; Archive</text>
+    <text x="380" y="180">Registry &amp; Media Folder</text>
     <text x="130" y="180">Live UI Telemetry</text>
   </g>
   <g font-family="Segoe UI, system-ui, sans-serif" text-anchor="middle" fill="#baadb7" font-size="12">
     <text x="130" y="88">Strict URL &amp; path check</text>
     <text x="130" y="104">egui event-driven render</text>
-    <text x="380" y="88">Folder lock &amp; ID scan</text>
+    <text x="380" y="88">C: lock &amp; File ID lookup</text>
     <text x="380" y="104">Instant tree kill on cancel</text>
     <text x="630" y="88">Lazy playlist &amp; item N/M</text>
     <text x="630" y="104">SHA-256 verified binary</text>
     <text x="630" y="203">VBR 0 MP3 / H.265 mux</text>
     <text x="630" y="217">Optional tags &amp; captions</text>
-    <text x="380" y="203">.yt-rust-work staging</text>
-    <text x="380" y="217">Skip saved IDs on refresh</text>
+    <text x="380" y="203">Local AppData staging</text>
+    <text x="380" y="217">O(1) registry.log sync</text>
     <text x="130" y="203">Per-track &amp; playlist bars</text>
     <text x="130" y="217">Speed, bytes &amp; folder size</text>
   </g>
