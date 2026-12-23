@@ -49,11 +49,12 @@ If any media engine is missing on first run, open **Tools** and click **Set up m
 
 ### Command-line multi-tool setup script (Windows)
 
-Prefer setting up or updating the full toolchain from Windows Terminal / CMD (including configuring Windows User `Path` cleanly)? Run [`scripts/Win_Install_YT_Downloader_Tools_And_Set_Env_Path.bat`](scripts/Win_Install_YT_Downloader_Tools_And_Set_Env_Path.bat).
+Prefer setting up or updating the full toolchain from Windows Terminal / CMD (including configuring the Windows **System Environment Variable `Path`**)? Run [`scripts/Win_Install_YT_Downloader_Tools_And_Set_Env_Path.bat`](scripts/Win_Install_YT_Downloader_Tools_And_Set_Env_Path.bat).
 
 - **All 5 suite tools covered**: `yt-dlp`, `FFmpeg Suite` (`ffmpeg`, `ffprobe`, `ffplay`), `Deno` (`>= 2.3.0`), `Node.js LTS` (`>= 22.0.0`), and `YT Rust Downloader`.
-- **Safe & verified**: Runs a read-only audit first, requires `Y`/`N` confirmation before modifying disk or registry, verifies official SHA-256 checksums + binary headers, and preserves `REG_EXPAND_SZ` (`%USERPROFILE%`, etc.) inside `HKCU\Environment\Path`.
-- **CLI flags**: `--audit` (read-only status check), `--all`, `--path-only`, `--tools ytdlp,ffmpeg,deno,node,app`, `--yes`.
+- **Detect first, elevate only when needed**: Audits local binaries, System `Path` (`HKLM`), and User `Path` (`HKCU`) read-only with no UAC prompt; only requests Administrator elevation (`RunAs`) when installs, updates, or **System `Path` (`HKLM`)** edits are required (or choose `--user-path` / `U` for per-user `%LOCALAPPDATA%` without UAC).
+- **Safe & verified**: Verifies official SHA-256 checksums + binary headers, installs system tools under `%ProgramData%\YT-Downloader-Tools`, prepends ahead of older copies, and preserves `REG_EXPAND_SZ` (`%SystemRoot%`, `%USERPROFILE%`, etc.).
+- **CLI flags**: `--audit` (read-only status check), `--all`, `--path-only`, `--tools ytdlp,ffmpeg,deno,node,app`, `--user-path`, `--system-path`, `--yes`.
 
 ## Credits & Open Source
 

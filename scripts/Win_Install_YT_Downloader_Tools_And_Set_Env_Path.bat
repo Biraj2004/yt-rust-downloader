@@ -7,21 +7,22 @@ cd /d "%~dp0"
 :: =======================================================================================================
 :: GitHub      : https://github.com/Biraj2004
 :: Developer   : Biraj
-:: Description : Complete audit, installer, updater, SHA-256 verifier, and Windows User PATH manager for
-::               all software used by YT Rust Downloader (Biraj2004/yt-rust-downloader):
+:: Description : Complete audit, installer, updater, SHA-256 verifier, and Windows System/User PATH manager
+::               for all software used by YT Rust Downloader (Biraj2004/yt-rust-downloader):
 ::                 1. yt-dlp             (yt-dlp.exe / yt-dlp_arm64.exe)       [Core extractor engine]
 ::                 2. FFmpeg Suite       (ffmpeg.exe, ffprobe.exe, ffplay.exe) [Media mux/transcode]
 ::                 3. Deno               (deno.exe, min v2.3.0)                [Primary JS runtime]
 ::                 4. Node.js LTS        (node.exe, npm, npx, min v22.0.0)     [Fallback JS runtime]
 ::                 5. YT Rust Downloader (yt-rust-downloader.exe)              [Desktop application]
-::               - Checks active PATH resolution, HKCU User PATH, HKLM System PATH overrides, and
-::                 version compliance before modifying anything.
+::               - Runs a read-only audit FIRST without requesting Administrator privileges.
+::               - Only requests UAC elevation when installs/updates or System Environment PATH (HKLM)
+::                 edits are actually needed (or falls back cleanly to User PATH with --user-path).
 ::               - Resolves latest official releases dynamically without hitting GitHub API rate limits.
 ::               - Verifies official SHA-256 checksums and file headers prior to atomic installation.
-::               - Safely updates HKCU\Environment Path while preserving REG_EXPAND_SZ variables
-::                 (%USERPROFILE%, %LOCALAPPDATA%, etc.) and broadcasts WM_SETTINGCHANGE.
+::               - Safely updates HKLM System Path (default) or HKCU User Path while preserving
+::                 REG_EXPAND_SZ variables (%SystemRoot%, %USERPROFILE%, etc.) + WM_SETTINGCHANGE.
 ::               - Interactive safety confirmation gates protect against unintended downloads or edits.
-::               - Supports CLI flags: --audit | --all | --path-only | --tools a,b | --yes | --help
+::               - CLI flags: --audit | --all | --path-only | --tools a,b | --user-path | --yes | --help
 :: =======================================================================================================
 
 where powershell >nul 2>&1
@@ -32,6 +33,7 @@ if errorlevel 1 (
     exit /b 1
 )
 
+set "YT_TOOLS_BAT_PATH=%~f0"
 powershell -NoProfile -NoLogo -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([System.IO.File]::ReadAllText('%~f0')))" %*
 set "PS_EXIT=!ERRORLEVEL!"
 
@@ -60,23 +62,40 @@ try {
 $script:DividerHeavy = '=' * 103
 $script:DividerLight = '-' * 103
 $script:ActiveTempRoot = $null
+$script:BatchFilePath  = '%~f0'
+$script:KeepOpen       = $false
 
 function Exit-Script {
     param([int]$Code = 0)
     if ($script:ActiveTempRoot -and (Test-Path -LiteralPath $script:ActiveTempRoot)) {
         Remove-Item -LiteralPath $script:ActiveTempRoot -Recurse -Force -ErrorAction SilentlyContinue
     }
+    if ($script:KeepOpen) {
+        Write-Host ''
+        try { Read-Host 'Press Enter to close this elevated window' | Out-Null } catch { }
+    }
     [System.Environment]::Exit($Code)
 }
 
 # -----------------------------------------------------------------------------
-# 0. Runtime Configuration & Safe Sandbox Hooks
+# 0. Runtime Configuration, Privilege Check & Safe Sandbox Hooks
 # -----------------------------------------------------------------------------
+$script:IsAdmin = $false
+try {
+    $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    $script:IsAdmin = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+} catch { }
+
 $script:UserRegSubKey = if ($env:YT_TOOLS_REG_SUBKEY) { $env:YT_TOOLS_REG_SUBKEY } else { 'Environment' }
+$script:SysRegSubKey  = if ($env:YT_TOOLS_SYS_REG_SUBKEY) { $env:YT_TOOLS_SYS_REG_SUBKEY } else { 'SYSTEM\CurrentControlSet\Control\Session Manager\Environment' }
+$script:SysRegInHkcu  = [bool]$env:YT_TOOLS_SYS_REG_SUBKEY
 $script:CustomRoot    = if ($env:YT_TOOLS_ROOT) { $env:YT_TOOLS_ROOT.Trim() } else { $null }
 $script:LocalAppData  = if ($script:CustomRoot) { Join-Path $script:CustomRoot 'LocalAppData' } else { $env:LOCALAPPDATA }
 $script:UserProfile   = if ($script:CustomRoot) { Join-Path $script:CustomRoot 'UserProfile' }  else { $env:USERPROFILE }
 $script:ProgramFiles  = if ($script:CustomRoot) { Join-Path $script:CustomRoot 'ProgramFiles' } elseif ($env:ProgramFiles) { $env:ProgramFiles } else { 'C:\Program Files' }
+$script:ProgramData   = if ($script:CustomRoot) { Join-Path $script:CustomRoot 'ProgramData' } elseif ($env:ProgramData) { $env:ProgramData } else { 'C:\ProgramData' }
+$script:TargetScope   = 'Machine'  # Machine (System PATH HKLM, default) | User (HKCU fallback)
+$script:CanWriteSysDirect = $script:IsAdmin -or ([bool]$script:CustomRoot -and $script:SysRegInHkcu)
 
 # Detect Windows architecture (X64 vs Arm64)
 $script:IsArm64 = $false
@@ -116,6 +135,13 @@ public static class WinEnvBroadcast {
 # 1. Visual Banner & CLI Arguments
 # -----------------------------------------------------------------------------
 function Show-Banner {
+    $privLabel = if ($script:IsAdmin) { 'Administrator (Elevated)' } else { 'Standard User (UAC only if System PATH edits needed)' }
+    $scopeLabel = if ($script:TargetScope -eq 'Machine') {
+        if ($script:SysRegInHkcu) { 'System PATH (Sandbox HKCU\' + $script:SysRegSubKey + ')' } else { 'System Environment Variable PATH (HKLM) + %ProgramData%\YT-Downloader-Tools' }
+    } else {
+        'User Environment Variable PATH (HKCU\' + $script:UserRegSubKey + ') + %LOCALAPPDATA%'
+    }
+
     Write-Host $script:DividerHeavy -ForegroundColor Cyan
     Write-Host '          YT RUST DOWNLOADER SUITE - ALL TOOLS INSTALLER, UPDATER & ENV PATH MANAGER' -ForegroundColor Cyan
     Write-Host '                                   Developed by : Biraj' -ForegroundColor Gray
@@ -124,9 +150,10 @@ function Show-Banner {
     Write-Host ''
     Write-Host ('[INFO] Working Folder   : ' + (Get-Location).Path) -ForegroundColor White
     Write-Host ('[INFO] OS Architecture  : ' + $(if ($script:IsArm64) { 'ARM64 (Windows)' } else { 'x64 (Windows)' })) -ForegroundColor White
+    Write-Host ('[INFO] Privilege Level  : ' + $privLabel) -ForegroundColor White
     Write-Host ('[INFO] Managed Software : yt-dlp, FFmpeg Suite (ffmpeg/ffprobe/ffplay), Deno, Node.js LTS, YT Rust Downloader') -ForegroundColor White
-    Write-Host ('[INFO] Registry Target  : HKCU\' + $script:UserRegSubKey + '\Path (REG_EXPAND_SZ preserved)') -ForegroundColor White
-    Write-Host ('[INFO] Verification     : Official release feeds + strict SHA-256 checksum & header validation') -ForegroundColor White
+    Write-Host ('[INFO] PATH Scope       : ' + $scopeLabel) -ForegroundColor White
+    Write-Host ('[INFO] Verification     : Official release feeds + strict SHA-256 checksum & REG_EXPAND_SZ preservation') -ForegroundColor White
     Write-Host ''
 }
 
@@ -135,11 +162,13 @@ function Show-Help {
     Write-Host '  Win_Install_YT_Downloader_Tools_And_Set_Env_Path.bat [options]' -ForegroundColor White
     Write-Host ''
     Write-Host 'Options:' -ForegroundColor Cyan
-    Write-Host '  --audit              Run full status, version, and PATH audit only (read-only)' -ForegroundColor White
-    Write-Host '  --all                Install missing, update outdated, and configure User PATH for all 5 tools' -ForegroundColor White
-    Write-Host '  --path-only          Add/refresh detected tool directories in User PATH without downloading' -ForegroundColor White
+    Write-Host '  --audit              Run full status, version, and System/User PATH audit only (no UAC)' -ForegroundColor White
+    Write-Host '  --all                Install missing, update outdated, and configure System PATH for all 5 tools' -ForegroundColor White
+    Write-Host '  --path-only          Add/prepend detected tool directories in System PATH without downloading' -ForegroundColor White
     Write-Host '  --tools <list>       Comma-separated IDs: ytdlp,ffmpeg,deno,node,app' -ForegroundColor White
-    Write-Host '  -y, --yes            Skip interactive Y/N confirmation prompt (for scripted runs)' -ForegroundColor White
+    Write-Host '  --user-path          Target User Environment PATH (HKCU) + %LOCALAPPDATA% instead of System PATH' -ForegroundColor White
+    Write-Host '  --system-path        Target System Environment PATH (HKLM) + %ProgramData% (default)' -ForegroundColor White
+    Write-Host '  -y, --yes            Skip interactive confirmation prompt (requests UAC if elevation needed)' -ForegroundColor White
     Write-Host '  -h, --help           Show this help message and exit' -ForegroundColor White
     Write-Host ''
 }
@@ -156,20 +185,25 @@ if ($args -and $args.Count -gt 0) {
         if ([string]::IsNullOrWhiteSpace($arg)) { continue }
         $norm = $arg.Trim().ToLowerInvariant().TrimStart('-', '/')
         switch ($norm) {
-            'audit'     { $script:CliMode = 'audit' }
-            'check'     { $script:CliMode = 'audit' }
-            'status'    { $script:CliMode = 'audit' }
-            'all'       { $script:CliMode = 'all' }
-            'sync'      { $script:CliMode = 'all' }
-            'install'   { $script:CliMode = 'all' }
-            'update'    { $script:CliMode = 'all' }
-            'path-only' { $script:CliMode = 'path-only' }
-            'path'      { $script:CliMode = 'path-only' }
-            'y'         { $script:CliYes  = $true }
-            'yes'       { $script:CliYes  = $true }
-            'h'         { $script:ShowHelpOnly = $true }
-            'help'      { $script:ShowHelpOnly = $true }
-            '?'         { $script:ShowHelpOnly = $true }
+            'audit'       { $script:CliMode = 'audit' }
+            'check'       { $script:CliMode = 'audit' }
+            'status'      { $script:CliMode = 'audit' }
+            'all'         { $script:CliMode = 'all' }
+            'sync'        { $script:CliMode = 'all' }
+            'install'     { $script:CliMode = 'all' }
+            'update'      { $script:CliMode = 'all' }
+            'path-only'   { $script:CliMode = 'path-only' }
+            'path'        { $script:CliMode = 'path-only' }
+            'user-path'   { $script:TargetScope = 'User' }
+            'user'        { $script:TargetScope = 'User' }
+            'system-path' { $script:TargetScope = 'Machine' }
+            'system'      { $script:TargetScope = 'Machine' }
+            'keep-open'   { $script:KeepOpen = $true }
+            'y'           { $script:CliYes  = $true }
+            'yes'         { $script:CliYes  = $true }
+            'h'           { $script:ShowHelpOnly = $true }
+            'help'        { $script:ShowHelpOnly = $true }
+            '?'           { $script:ShowHelpOnly = $true }
             'tools' {
                 if (($i + 1) -lt $args.Count) {
                     $i++
@@ -432,8 +466,18 @@ function Expand-RegPathSegment {
     return (Normalize-PathSegment $expanded)
 }
 
-function Get-UserRegistryPathState {
-    $regKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($script:UserRegSubKey, $false)
+function Get-RegistryPathState {
+    param([ValidateSet('User', 'Machine')][string]$Scope = 'User')
+
+    if ($Scope -eq 'Machine') {
+        $rootHive = if ($script:SysRegInHkcu) { [Microsoft.Win32.Registry]::CurrentUser } else { [Microsoft.Win32.Registry]::LocalMachine }
+        $subKey   = $script:SysRegSubKey
+    } else {
+        $rootHive = [Microsoft.Win32.Registry]::CurrentUser
+        $subKey   = $script:UserRegSubKey
+    }
+
+    $regKey = $rootHive.OpenSubKey($subKey, $false)
     if (-not $regKey) {
         return [PSCustomObject]@{
             RawValue = ''
@@ -464,23 +508,13 @@ function Get-UserRegistryPathState {
     }
 }
 
-function Get-SystemRegistryPathSegments {
-    $sysKey = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $false)
-    if (-not $sysKey) { return @() }
-    try {
-        $raw = [string]$sysKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-        return @($raw -split ';' | ForEach-Object { Expand-RegPathSegment $_ } | Where-Object { $_ })
-    } finally {
-        $sysKey.Dispose()
-    }
-}
-
-function Set-UserRegistryPath {
+function Set-RegistryPath {
     param(
+        [ValidateSet('User', 'Machine')][string]$Scope = 'Machine',
         [string[]]$PrependDirs,
         [string[]]$RemovePatterns = @()
     )
-    $state = Get-UserRegistryPathState
+    $state = Get-RegistryPathState -Scope $Scope
     $existingSegments = @($state.Segments)
 
     # Filter out stale/duplicate occurrences of directories we are prepending or cleaning
@@ -514,14 +548,14 @@ function Set-UserRegistryPath {
         if ($drop) { continue }
 
         if ($seenKept.Add($expandedSeg)) {
-            # Keep original unexpanded text (e.g. %USERPROFILE%\.local\bin) intact!
+            # Keep original unexpanded text (%SystemRoot%\system32, %USERPROFILE%\.local\bin) intact!
             [void]$kept.Add($seg)
         }
     }
 
     $newRaw = ($kept -join ';')
     if ($newRaw.Length -gt 32767) {
-        throw "Resulting User PATH length ($($newRaw.Length) chars) exceeds Windows 32,767-char limit. Aborting PATH write safely."
+        throw "Resulting $Scope PATH length ($($newRaw.Length) chars) exceeds Windows 32,767-char limit. Aborting PATH write safely."
     }
 
     $targetKind = if ($state.Kind -eq [Microsoft.Win32.RegistryValueKind]::String -and $newRaw -notmatch '%[^%]+%') {
@@ -530,26 +564,37 @@ function Set-UserRegistryPath {
         [Microsoft.Win32.RegistryValueKind]::ExpandString
     }
 
-    $regKey = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($script:UserRegSubKey, $true)
+    if ($Scope -eq 'Machine') {
+        $rootHive = if ($script:SysRegInHkcu) { [Microsoft.Win32.Registry]::CurrentUser } else { [Microsoft.Win32.Registry]::LocalMachine }
+        $subKey   = $script:SysRegSubKey
+    } else {
+        $rootHive = [Microsoft.Win32.Registry]::CurrentUser
+        $subKey   = $script:UserRegSubKey
+    }
+
+    $regKey = $rootHive.CreateSubKey($subKey, $true)
     try {
         $regKey.SetValue('Path', $newRaw, $targetKind)
     } finally {
         $regKey.Dispose()
     }
 
-    # Broadcast WM_SETTINGCHANGE only when editing real Environment key
-    if ($script:UserRegSubKey -eq 'Environment' -and ('WinEnvBroadcast' -as [type])) {
+    $isRealEnv = (($Scope -eq 'User' -and $script:UserRegSubKey -eq 'Environment') -or
+                  ($Scope -eq 'Machine' -and -not $script:SysRegInHkcu))
+
+    if ($isRealEnv -and ('WinEnvBroadcast' -as [type])) {
         try { [WinEnvBroadcast]::NotifyEnvironmentChanged() } catch { }
     }
 
-    # Update current session PATH when not inside custom registry test key
-    if ($script:UserRegSubKey -eq 'Environment') {
-        $sysSegs  = Get-SystemRegistryPathSegments
-        $userExp  = @($kept | ForEach-Object { Expand-RegPathSegment $_ } | Where-Object { $_ })
+    if ($isRealEnv) {
+        $sysState  = Get-RegistryPathState -Scope 'Machine'
+        $userState = Get-RegistryPathState -Scope 'User'
+        $sysExp  = @($sysState.Segments  | ForEach-Object { Expand-RegPathSegment $_ } | Where-Object { $_ })
+        $userExp = @($userState.Segments | ForEach-Object { Expand-RegPathSegment $_ } | Where-Object { $_ })
         $procList = New-Object System.Collections.Generic.List[string]
         $seenProc = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
-        foreach ($s in $sysSegs)  { if ($seenProc.Add($s)) { [void]$procList.Add($s) } }
-        foreach ($u in $userExp)  { if ($seenProc.Add($u)) { [void]$procList.Add($u) } }
+        foreach ($s in $sysExp)  { if ($seenProc.Add($s)) { [void]$procList.Add($s) } }
+        foreach ($u in $userExp) { if ($seenProc.Add($u)) { [void]$procList.Add($u) } }
         $env:Path = ($procList -join ';')
     }
 
@@ -557,6 +602,7 @@ function Set-UserRegistryPath {
         NewRaw     = $newRaw
         ValueKind  = $targetKind
         EntryCount = $kept.Count
+        Scope      = $Scope
     }
 }
 
@@ -564,22 +610,50 @@ function Set-UserRegistryPath {
 # 3. Tool Definitions (All 5 Software Packages Used by YT Rust Downloader)
 # -----------------------------------------------------------------------------
 function Get-ManagedToolCatalog {
-    $ffmpegDir = Join-Path $script:LocalAppData 'FFmpeg'
-    $ffmpegBin = Join-Path $ffmpegDir 'bin'
-    $ytdlpDir  = Join-Path $script:LocalAppData 'yt-dlp'
-    $denoDir   = Join-Path $script:UserProfile  '.deno\bin'
-    $nodeDir   = Join-Path $script:LocalAppData 'NodeJS'
+    $sysToolsRoot = Join-Path $script:ProgramData 'YT-Downloader-Tools'
+
+    $userFfmpegDir = Join-Path $script:LocalAppData 'FFmpeg'
+    $userFfmpegBin = Join-Path $userFfmpegDir 'bin'
+    $userYtdlpDir  = Join-Path $script:LocalAppData 'yt-dlp'
+    $userDenoDir   = Join-Path $script:UserProfile  '.deno\bin'
+    $userNodeDir   = Join-Path $script:LocalAppData 'NodeJS'
+
+    $sysYtdlpDir   = Join-Path $sysToolsRoot 'yt-dlp'
+    $sysFfmpegRoot = Join-Path $sysToolsRoot 'ffmpeg'
+    $sysFfmpegBin  = Join-Path $sysFfmpegRoot 'bin'
+    $sysDenoDir    = Join-Path $sysToolsRoot 'deno'
+    $sysNodeDir    = Join-Path $sysToolsRoot 'nodejs'
+    $sysAppDir     = Join-Path $sysToolsRoot 'app'
 
     # Respect Inno Setup / existing YT Rust Downloader installation if present
     $appProgramUser   = Join-Path $script:LocalAppData 'Programs\YT Rust Downloader'
     $appProgramSystem = Join-Path $script:ProgramFiles 'YT Rust Downloader'
     $appPortableDir   = Join-Path $script:LocalAppData 'YT Rust Downloader'
 
-    $appInstallDir = $appPortableDir
-    if (Test-Path -LiteralPath (Join-Path $appProgramUser 'yt-rust-downloader.exe')) {
-        $appInstallDir = $appProgramUser
-    } elseif (Test-Path -LiteralPath (Join-Path $appProgramSystem 'yt-rust-downloader.exe')) {
-        $appInstallDir = $appProgramSystem
+    if ($script:TargetScope -eq 'Machine') {
+        $ytdlpDir      = $sysYtdlpDir
+        $ffmpegDir     = $sysFfmpegRoot
+        $ffmpegBin     = $sysFfmpegBin
+        $denoDir       = $sysDenoDir
+        $nodeDir       = $sysNodeDir
+        $appInstallDir = if (Test-Path -LiteralPath (Join-Path $appProgramSystem 'yt-rust-downloader.exe')) {
+            $appProgramSystem
+        } else {
+            $sysAppDir
+        }
+    } else {
+        $ytdlpDir      = $userYtdlpDir
+        $ffmpegDir     = $userFfmpegDir
+        $ffmpegBin     = $userFfmpegBin
+        $denoDir       = $userDenoDir
+        $nodeDir       = $userNodeDir
+        $appInstallDir = if (Test-Path -LiteralPath (Join-Path $appProgramUser 'yt-rust-downloader.exe')) {
+            $appProgramUser
+        } elseif (Test-Path -LiteralPath (Join-Path $appProgramSystem 'yt-rust-downloader.exe')) {
+            $appProgramSystem
+        } else {
+            $appPortableDir
+        }
     }
 
     return @(
@@ -594,7 +668,8 @@ function Get-ManagedToolCatalog {
             MinVersion     = $null
             ProcessName    = 'yt-dlp'
             ExtraProbeDirs = @(
-                $ytdlpDir,
+                $sysYtdlpDir,
+                $userYtdlpDir,
                 (Join-Path $script:LocalAppData 'YT Rust Downloader\engines\yt-dlp'),
                 (Join-Path $script:LocalAppData 'Programs\yt-dlp'),
                 (Join-Path $script:LocalAppData 'Microsoft\WinGet\Links')
@@ -610,14 +685,19 @@ function Get-ManagedToolCatalog {
             CompanionExes  = @('ffprobe.exe', 'ffplay.exe')
             InstallDir     = $ffmpegBin
             RootDir        = $ffmpegDir
+            ExtraRoots     = @($sysFfmpegRoot, $userFfmpegDir)
             MinVersion     = $null
             ProcessName    = 'ffmpeg'
             ExtraProbeDirs = @(
-                $ffmpegBin,
+                $sysFfmpegBin,
+                $userFfmpegBin,
                 (Join-Path $script:LocalAppData 'YT Rust Downloader\engines\ffmpeg'),
                 (Join-Path $script:LocalAppData 'Microsoft\WinGet\Links')
             )
-            StalePathGlobs = @((Join-Path $ffmpegDir 'ffmpeg-*\bin'))
+            StalePathGlobs = @(
+                (Join-Path $userFfmpegDir 'ffmpeg-*\bin'),
+                (Join-Path $sysFfmpegRoot 'ffmpeg-*\bin')
+            )
         },
         [PSCustomObject]@{
             Index          = 3
@@ -630,7 +710,8 @@ function Get-ManagedToolCatalog {
             MinVersion     = '2.3.0'
             ProcessName    = 'deno'
             ExtraProbeDirs = @(
-                $denoDir,
+                $sysDenoDir,
+                $userDenoDir,
                 (Join-Path $script:LocalAppData 'YT Rust Downloader\engines\deno'),
                 (Join-Path $script:LocalAppData 'Microsoft\WinGet\Links')
             )
@@ -647,7 +728,8 @@ function Get-ManagedToolCatalog {
             MinVersion     = '22.0.0'
             ProcessName    = 'node'
             ExtraProbeDirs = @(
-                $nodeDir,
+                $sysNodeDir,
+                $userNodeDir,
                 (Join-Path $script:ProgramFiles 'nodejs'),
                 (Join-Path $script:LocalAppData 'Programs\nodejs')
             )
@@ -664,8 +746,9 @@ function Get-ManagedToolCatalog {
             MinVersion     = $null
             ProcessName    = 'yt-rust-downloader'
             ExtraProbeDirs = @(
-                $appProgramUser,
+                $sysAppDir,
                 $appProgramSystem,
+                $appProgramUser,
                 $appPortableDir
             )
             StalePathGlobs = @()
@@ -692,14 +775,8 @@ function Find-LocalToolExecutable {
         }
     }
 
-    # 2. Scan HKCU User PATH and (in non-sandbox mode) HKLM System PATH dirs
-    foreach ($dir in $UserPathExpanded) {
-        $p = Join-Path $dir $Tool.ExeName
-        if ((Test-Path -LiteralPath $p) -and $seenFiles.Add($p)) {
-            [void]$candidates.Add([PSCustomObject]@{ Exe = $p; Origin = 'User PATH' })
-        }
-    }
-    if (-not $script:CustomRoot) {
+    # 2. Scan HKLM System PATH first (Windows precedence), then HKCU User PATH
+    if (-not ($script:CustomRoot -and -not $script:SysRegInHkcu)) {
         foreach ($dir in $SystemPathExpanded) {
             $p = Join-Path $dir $Tool.ExeName
             if ((Test-Path -LiteralPath $p) -and $seenFiles.Add($p)) {
@@ -707,13 +784,23 @@ function Find-LocalToolExecutable {
             }
         }
     }
+    foreach ($dir in $UserPathExpanded) {
+        $p = Join-Path $dir $Tool.ExeName
+        if ((Test-Path -LiteralPath $p) -and $seenFiles.Add($p)) {
+            [void]$candidates.Add([PSCustomObject]@{ Exe = $p; Origin = 'User PATH' })
+        }
+    }
 
-    # 3. Scan known local folders (including Win_Install_FFmpeg_And_Set_Env_Path.bat versioned subfolder)
+    # 3. Scan known local/system folders (including legacy versioned FFmpeg subfolders)
     $probeDirs = New-Object System.Collections.Generic.List[string]
     foreach ($d in $Tool.ExtraProbeDirs) { [void]$probeDirs.Add($d) }
-    if ($Tool.Id -eq 'ffmpeg' -and (Test-Path -LiteralPath $Tool.RootDir)) {
-        $subBins = Get-ChildItem -LiteralPath $Tool.RootDir -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'bin' }
-        foreach ($sb in $subBins) { [void]$probeDirs.Add($sb) }
+    if ($Tool.Id -eq 'ffmpeg' -and $Tool.ExtraRoots) {
+        foreach ($rt in $Tool.ExtraRoots) {
+            if ($rt -and (Test-Path -LiteralPath $rt)) {
+                $subBins = Get-ChildItem -LiteralPath $rt -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'bin' }
+                foreach ($sb in $subBins) { [void]$probeDirs.Add($sb) }
+            }
+        }
     }
     foreach ($dir in $probeDirs) {
         $p = Join-Path $dir $Tool.ExeName
@@ -941,9 +1028,14 @@ function Invoke-FullToolsAudit {
     Write-Host ''
 
     $catalog   = Get-ManagedToolCatalog
-    $userState = Get-UserRegistryPathState
+    $userState = Get-RegistryPathState -Scope 'User'
+    $sysState  = Get-RegistryPathState -Scope 'Machine'
     $userExp   = @($userState.Segments | ForEach-Object { Expand-RegPathSegment $_ } | Where-Object { $_ })
-    $sysExp    = Get-SystemRegistryPathSegments
+    $sysExp    = if ($script:CustomRoot -and -not $script:SysRegInHkcu) {
+        @()
+    } else {
+        @($sysState.Segments | ForEach-Object { Expand-RegPathSegment $_ } | Where-Object { $_ })
+    }
     $sysSet    = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($s in $sysExp) { [void]$sysSet.Add($s) }
     $userSet   = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -968,7 +1060,7 @@ function Invoke-FullToolsAudit {
             }
         }
 
-        # PATH membership and System-override checks
+        # PATH membership and System-override / scope checks
         $inUserPath = $false
         $inSysPath  = $false
         $sysOverride = $false
@@ -977,7 +1069,7 @@ function Invoke-FullToolsAudit {
             $inUserPath = $userSet.Contains($normInst)
             $inSysPath  = $sysSet.Contains($normInst)
         }
-        # System PATH always wins ahead of User PATH on Windows!
+        $targetDirInSys = $sysSet.Contains((Expand-RegPathSegment $tool.InstallDir))
         if ($found) {
             foreach ($m in $found.AllMatches) {
                 $mDir = Expand-RegPathSegment (Split-Path -Parent $m.Exe)
@@ -985,6 +1077,13 @@ function Invoke-FullToolsAudit {
                     $sysOverride = $true
                 }
             }
+        }
+
+        # Scope-aware PATH action check: in System (Machine) mode, missing from HKLM System Path triggers PATH action
+        $pathMissingForScope = if ($script:TargetScope -eq 'Machine') {
+            (-not $inSysPath)
+        } else {
+            (-not $inUserPath -and -not $inSysPath)
         }
 
         # Policy minimum version check (Deno >= 2.3.0, Node >= 22.0.0)
@@ -1009,11 +1108,11 @@ function Invoke-FullToolsAudit {
         } elseif (-not $meetsMinPolicy) {
             $status = 'BELOW MIN VERSION'
             $needsBinaryAction = $true
-            if (-not $inUserPath -and -not $inSysPath) { $needsPathAction = $true }
+            if ($pathMissingForScope) { $needsPathAction = $true }
         } elseif ($missingCompanions.Count -gt 0 -and $tool.Id -eq 'ffmpeg') {
             $status = 'INCOMPLETE SUITE'
             $needsBinaryAction = $true
-            if (-not $inUserPath -and -not $inSysPath) { $needsPathAction = $true }
+            if ($pathMissingForScope) { $needsPathAction = $true }
         } elseif ($online -and $verInfo) {
             $curTup = ConvertTo-VersionTuple $verInfo.Display
             $latTup = ConvertTo-VersionTuple $online.Version
@@ -1028,7 +1127,9 @@ function Invoke-FullToolsAudit {
             } else {
                 $status = 'INSTALLED'
             }
-            if (-not $inUserPath -and -not $inSysPath) { $needsPathAction = $true }
+            if ($pathMissingForScope -or ($needsBinaryAction -and $script:TargetScope -eq 'Machine' -and -not $targetDirInSys)) {
+                $needsPathAction = $true
+            }
         } else {
             $status = if ($SkipOnline) {
                 'INSTALLED'
@@ -1037,7 +1138,7 @@ function Invoke-FullToolsAudit {
             } else {
                 'INSTALLED (OFFLINE CHECK)'
             }
-            if (-not $inUserPath -and -not $inSysPath) { $needsPathAction = $true }
+            if ($pathMissingForScope) { $needsPathAction = $true }
         }
 
         [void]$results.Add([PSCustomObject]@{
@@ -1062,6 +1163,9 @@ function Invoke-FullToolsAudit {
         UserPathRawLen   = $userState.RawValue.Length
         UserPathKind     = $userState.Kind
         UserPathCount    = $userState.Segments.Count
+        SysPathRawLen    = $sysState.RawValue.Length
+        SysPathKind      = $sysState.Kind
+        SysPathCount     = $sysState.Segments.Count
     }
 }
 
@@ -1117,8 +1221,11 @@ function Show-AuditReport {
         if ($item.MissingCompanions.Count -gt 0) {
             Write-Host ("     [WARNING] Missing companion binary/file(s): $($item.MissingCompanions -join ', ')") -ForegroundColor Yellow
         }
-        if ($item.SystemOverride) {
-            Write-Host '     [WARNING] HKLM System PATH contains this binary and takes precedence over User PATH on Windows.' -ForegroundColor Yellow
+        $sysRegHint = if ($script:SysRegInHkcu) { "HKCU\$($script:SysRegSubKey)" } else { 'HKLM\...\Environment' }
+        if ($item.SystemOverride -and $script:TargetScope -eq 'User') {
+            Write-Host '     [WARNING] HKLM System PATH contains an older/external copy that overrides User PATH precedence.' -ForegroundColor Yellow
+        } elseif ($item.SystemOverride -and $script:TargetScope -eq 'Machine') {
+            Write-Host '     [NOTE] Existing System PATH copy detected; updating/prepending will take precedence ahead of it.' -ForegroundColor Yellow
         }
         if (-not $item.MeetsMinPolicy) {
             Write-Host ("     [WARNING] Installed version is below required minimum v$($t.MinVersion)!") -ForegroundColor Red
@@ -1126,9 +1233,11 @@ function Show-AuditReport {
         Write-Host ''
     }
 
-    Write-Host (" [ENV] HKCU\{0}\Path : {1} entries, {2} chars (Type: {3})" -f $script:UserRegSubKey, $Audit.UserPathCount, $Audit.UserPathRawLen, $Audit.UserPathKind) -ForegroundColor Gray
-    if ($Audit.UserPathRawLen -gt 2048) {
-        Write-Host ' [WARNING] User PATH exceeds 2,048 legacy characters (modern Windows supports up to 32,767).' -ForegroundColor Yellow
+    $sysLabel = if ($script:SysRegInHkcu) { "HKCU\$($script:SysRegSubKey)\Path" } else { 'HKLM\...\Environment\Path (System)' }
+    Write-Host (" [ENV] {0,-38} : {1} entries, {2} chars (Type: {3})" -f $sysLabel, $Audit.SysPathCount, $Audit.SysPathRawLen, $Audit.SysPathKind) -ForegroundColor Gray
+    Write-Host (" [ENV] {0,-38} : {1} entries, {2} chars (Type: {3})" -f "HKCU\$($script:UserRegSubKey)\Path (User)", $Audit.UserPathCount, $Audit.UserPathRawLen, $Audit.UserPathKind) -ForegroundColor Gray
+    if ($Audit.SysPathRawLen -gt 2048 -or $Audit.UserPathRawLen -gt 2048) {
+        Write-Host ' [WARNING] A PATH variable exceeds 2,048 legacy characters (modern Windows supports up to 32,767).' -ForegroundColor Yellow
     }
     Write-Host ''
 }
@@ -1316,11 +1425,12 @@ if ($script:CliMode -eq 'all')       { $selectedAction = '1' }
 elseif ($script:CliMode -eq 'path-only') { $selectedAction = '3' }
 
 if (-not $selectedAction) {
+    $scopeText = if ($script:TargetScope -eq 'Machine') { 'System PATH (HKLM)' } else { 'User PATH (HKCU)' }
     Write-Host $script:DividerHeavy -ForegroundColor Gray
     Write-Host '  Select an action:' -ForegroundColor White
-    Write-Host '    [1] Sync All 5 Tools  (Install missing, update outdated, verify SHA-256, prepend User PATH)' -ForegroundColor Cyan
-    Write-Host '    [2] Choose Specific Tools (Select by numbers, e.g. 1,2,3 or 1 3 5)' -ForegroundColor Cyan
-    Write-Host '    [3] Repair User PATH Only (Add detected tool folders to HKCU Path; zero downloads)' -ForegroundColor White
+    Write-Host ("    [1] Sync All 5 Tools       (Install missing, update outdated, verify SHA-256, prepend $scopeText)") -ForegroundColor Cyan
+    Write-Host '    [2] Choose Specific Tools  (Select by numbers, e.g. 1,2,3 or 1 3 5)' -ForegroundColor Cyan
+    Write-Host ("    [3] Repair $scopeText Only (Add detected tool folders to $scopeText; zero downloads)") -ForegroundColor White
     Write-Host '    [4] Exit (No changes)' -ForegroundColor Gray
     Write-Host $script:DividerHeavy -ForegroundColor Gray
     Write-Host ''
@@ -1329,7 +1439,7 @@ if (-not $selectedAction) {
         $selectedAction = $choice
     } else {
         Write-Host ''
-        Write-Host '[CANCELLED] No files or User PATH entries were modified. Exiting cleanly.' -ForegroundColor Yellow
+        Write-Host '[CANCELLED] No files or Environment PATH entries were modified. Exiting cleanly.' -ForegroundColor Yellow
         Exit-Script 0
     }
 }
@@ -1366,25 +1476,129 @@ if ($selectedAction -eq '2') {
     $selectedItems = @($audit.Items)
 }
 
-# Interactive Warning & Confirmation Gate
+# Short-circuit BEFORE asking for confirmation or UAC if selected tools are already complete
+$itemsNeedingWork = @($selectedItems | Where-Object {
+    if ($selectedAction -eq '3') {
+        $_.Found -and $_.NeedsPathAction
+    } else {
+        (-not $_.Found) -or $_.NeedsBinaryAction -or $_.NeedsPathAction
+    }
+})
+
+if ($itemsNeedingWork.Count -eq 0) {
+    Write-Host ''
+    Write-Host $script:DividerHeavy -ForegroundColor Green
+    $upCount = ($selectedItems | Where-Object { $_.Found }).Count
+    $skipCount = $selectedItems.Count - $upCount
+    Write-Host '[OK] All selected software is already installed, up to date, and properly configured in PATH.' -ForegroundColor Green
+    Write-Host '     Zero downloads, zero registry changes, and zero elevation prompts required.' -ForegroundColor Gray
+    Write-Host $script:DividerHeavy -ForegroundColor Green
+    Write-Host ''
+    Write-Host $script:DividerHeavy -ForegroundColor Cyan
+    Write-Host '[SUMMARY] Execution Metrics' -ForegroundColor Cyan
+    Write-Host ("  Already Up-to-Date : $upCount") -ForegroundColor White
+    Write-Host '  Installed/Updated  : 0' -ForegroundColor Gray
+    Write-Host '  Env PATH Fixed     : 0' -ForegroundColor Gray
+    Write-Host ("  Skipped            : $skipCount") -ForegroundColor $(if ($skipCount -gt 0) { 'Yellow' } else { 'Gray' })
+    Write-Host '  Failed             : 0' -ForegroundColor Gray
+    Write-Host $script:DividerHeavy -ForegroundColor Cyan
+    Write-Host ''
+    Write-Host '[SUCCESS] Environment verification complete. Nothing needed updating.' -ForegroundColor Green
+    Exit-Script 0
+}
+
+# Conditional Confirmation & UAC Elevation Gate (only reached when writes ARE needed)
+$needElevationNow = ($script:TargetScope -eq 'Machine') -and (-not $script:CanWriteSysDirect)
+
 if (-not $script:CliYes) {
     Write-Host ''
     Write-Host $script:DividerHeavy -ForegroundColor Yellow
-    if ($selectedAction -eq '3') {
-        Write-Host ' WARNING: This will update HKCU Environment Path to include detected tool folders.' -ForegroundColor Yellow
+    if ($needElevationNow) {
+        Write-Host ' WARNING: Administrator rights (UAC) are needed to update System Environment PATH (HKLM)' -ForegroundColor Yellow
+        Write-Host '          and install machine-wide tools under %ProgramData%\YT-Downloader-Tools.' -ForegroundColor Yellow
+    } elseif ($selectedAction -eq '3') {
+        $regLabel = if ($script:TargetScope -eq 'Machine') { 'HKLM System Environment Path' } else { 'HKCU User Environment Path' }
+        Write-Host (" WARNING: This will update $regLabel to include detected tool folders.") -ForegroundColor Yellow
         Write-Host '          Existing %VAR% expand strings and unrelated PATH entries will be preserved.' -ForegroundColor Yellow
     } else {
+        $regLabel = if ($script:TargetScope -eq 'Machine') { 'HKLM System Environment Path' } else { 'HKCU User Environment Path' }
         Write-Host ' WARNING: This will download missing/outdated tools from official publishers, verify' -ForegroundColor Yellow
-        Write-Host '          SHA-256 checksums, install them user-locally, and update HKCU Environment Path.' -ForegroundColor Yellow
-        Write-Host ("          Selected scope: " + (($selectedItems | ForEach-Object { $_.Tool.Name }) -join ', ')) -ForegroundColor Yellow
+        Write-Host ("          SHA-256 checksums, install them, and prepend folders to $regLabel.") -ForegroundColor Yellow
     }
+    Write-Host ("          Action items: " + (($itemsNeedingWork | ForEach-Object { $_.Tool.Name }) -join ', ')) -ForegroundColor Yellow
     Write-Host $script:DividerHeavy -ForegroundColor Yellow
     Write-Host ''
-    $confirm = (Read-Host -Prompt 'Type Y and press Enter to proceed, or N to cancel').Trim()
-    if ($confirm -notmatch '^(?i:y|yes)$') {
+
+    if ($needElevationNow) {
+        $confirm = (Read-Host -Prompt 'Type Y to elevate via UAC & proceed, U for User PATH only (no UAC), or N to cancel').Trim()
+        if ($confirm -match '^(?i:u|user)$') {
+            $script:TargetScope = 'User'
+            $needElevationNow = $false
+            Write-Host ''
+            Write-Host '[INFO] Switched to User PATH (HKCU + %LOCALAPPDATA%) mode without UAC elevation.' -ForegroundColor Cyan
+            $selectedIds = @($selectedItems | ForEach-Object { $_.Tool.Id })
+            $audit = Invoke-FullToolsAudit
+            $selectedItems = @($audit.Items | Where-Object { $selectedIds -contains $_.Tool.Id })
+        } elseif ($confirm -notmatch '^(?i:y|yes)$') {
+            Write-Host ''
+            Write-Host '[CANCELLED] Execution cancelled by user. No files or Environment PATH entries were modified.' -ForegroundColor Yellow
+            Exit-Script 0
+        }
+    } else {
+        $confirm = (Read-Host -Prompt 'Type Y and press Enter to proceed, or N to cancel').Trim()
+        if ($confirm -notmatch '^(?i:y|yes)$') {
+            Write-Host ''
+            Write-Host '[CANCELLED] Execution cancelled by user. No files or Environment PATH entries were modified.' -ForegroundColor Yellow
+            Exit-Script 0
+        }
+    }
+}
+
+# Launch UAC-elevated instance if Machine (System PATH) writes are required and not Admin
+if ($needElevationNow) {
+    $batPath = if ($env:YT_TOOLS_BAT_PATH -and (Test-Path -LiteralPath $env:YT_TOOLS_BAT_PATH)) {
+        $env:YT_TOOLS_BAT_PATH
+    } else {
+        Join-Path (Get-Location).Path 'Win_Install_YT_Downloader_Tools_And_Set_Env_Path.bat'
+    }
+    if (-not (Test-Path -LiteralPath $batPath)) {
+        Write-Host '[ERROR] Could not locate batch file path for UAC self-elevation.' -ForegroundColor Red
+        Exit-Script 1
+    }
+
+    $fwdFlags = New-Object System.Collections.Generic.List[string]
+    if ($selectedAction -eq '3') {
+        [void]$fwdFlags.Add('--path-only')
+    } else {
+        [void]$fwdFlags.Add('--all')
+    }
+    [void]$fwdFlags.Add('--system-path')
+    if ($selectedItems.Count -lt $audit.Items.Count) {
+        [void]$fwdFlags.Add('--tools')
+        [void]$fwdFlags.Add((($selectedItems | ForEach-Object { $_.Tool.Id }) -join ','))
+    }
+    [void]$fwdFlags.Add('--yes')
+    if (-not $script:CliMode) {
+        [void]$fwdFlags.Add('--keep-open')
+    }
+
+    $flagJoined = ($fwdFlags -join ' ')
+    Write-Host ''
+    Write-Host '[ELEVATION] Requesting Windows Administrator permission (UAC) for System Environment PATH setup...' -ForegroundColor Cyan
+    try {
+        $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList "/c `"`"$batPath`" $flagJoined`"" -Verb RunAs -Wait -PassThru -ErrorAction Stop
+        $elevExit = if ($null -ne $proc.ExitCode) { [int]$proc.ExitCode } else { 0 }
+        if ($elevExit -eq 0) {
+            Write-Host '[SUCCESS] Elevated System Environment PATH operation finished cleanly.' -ForegroundColor Green
+        } else {
+            Write-Host ("[WARNING] Elevated process exited with code $elevExit.") -ForegroundColor Yellow
+        }
+        Exit-Script $elevExit
+    } catch {
         Write-Host ''
-        Write-Host '[CANCELLED] Execution cancelled by user. No files or User PATH entries were modified.' -ForegroundColor Yellow
-        Exit-Script 0
+        Write-Host '[CANCELLED] Administrator elevation was declined or failed. No changes were made.' -ForegroundColor Yellow
+        Write-Host '[TIP] Re-run with --user-path to install per-user without Administrator permission.' -ForegroundColor Gray
+        Exit-Script 1
     }
 }
 
@@ -1416,15 +1630,20 @@ try {
 
         if ($selectedAction -eq '3') {
             if ($item.Found -and $item.InstallDirFound) {
-                if ($item.InUserPath -or $item.InSystemPath) {
+                if (-not $item.NeedsPathAction) {
                     Write-Host (" [OK] Already configured in PATH ($($item.InstallDirFound))") -ForegroundColor Green
                     $countUpToDate++
                 } else {
-                    [void]$dirsToPrepend.Add($item.InstallDirFound)
-                    Write-Host (" [QUEUE] Will add $($item.InstallDirFound) to User PATH") -ForegroundColor White
+                    # Prefer managed tool dir if a copy already exists there
+                    $preferredDir = $item.InstallDirFound
+                    if (Test-Path -LiteralPath (Join-Path $t.InstallDir $t.ExeName)) {
+                        $preferredDir = $t.InstallDir
+                    }
+                    [void]$dirsToPrepend.Add($preferredDir)
+                    Write-Host (" [QUEUE] Will add $preferredDir to $script:TargetScope PATH") -ForegroundColor White
                 }
             } else {
-                Write-Host (" [SKIP] $($t.Name) is not installed locally yet; skipping PATH entry.") -ForegroundColor Yellow
+                Write-Host (" [SKIP] $($t.Name) is not installed yet; skipping PATH entry.") -ForegroundColor Yellow
                 $countSkipped++
             }
             continue
@@ -1434,7 +1653,7 @@ try {
             Write-Host (" [OK] Already up to date (v$($item.InstalledVersion.Display)). Skipping download.") -ForegroundColor Green
             $countUpToDate++
             $targetForPath = if ($item.InstallDirFound) { $item.InstallDirFound } else { $t.InstallDir }
-            if (-not $item.InUserPath -and -not $item.InSystemPath) {
+            if ($item.NeedsPathAction) {
                 [void]$dirsToPrepend.Add($targetForPath)
             }
             continue
@@ -1458,19 +1677,24 @@ try {
         }
     }
 
-    # Update HKCU User PATH safely if any directories queued
+    # Update Target (System HKLM or User HKCU) PATH safely if any directories queued
     if ($dirsToPrepend.Count -gt 0) {
         Write-Host $script:DividerLight -ForegroundColor Gray
-        Write-Host (" [PATH] Updating HKCU\$($script:UserRegSubKey)\Path (prepending $($dirsToPrepend.Count) dir(s))...") -ForegroundColor White
+        $targetRegName = if ($script:TargetScope -eq 'Machine') {
+            if ($script:SysRegInHkcu) { "HKCU\$($script:SysRegSubKey)" } else { 'HKLM\...\Environment' }
+        } else {
+            "HKCU\$($script:UserRegSubKey)"
+        }
+        Write-Host (" [PATH] Updating $targetRegName\Path (prepending $($dirsToPrepend.Count) dir(s))...") -ForegroundColor White
         try {
-            $pathRes = Set-UserRegistryPath -PrependDirs $dirsToPrepend.ToArray() -RemovePatterns $stalePathGlobs.ToArray()
+            $pathRes = Set-RegistryPath -Scope $script:TargetScope -PrependDirs $dirsToPrepend.ToArray() -RemovePatterns $stalePathGlobs.ToArray()
             $countPathFixed = $dirsToPrepend.Count
-            Write-Host (" [OK] User PATH updated cleanly ($($pathRes.EntryCount) entries, $($pathRes.NewRaw.Length) chars, Kind=$($pathRes.ValueKind)).") -ForegroundColor Green
+            Write-Host (" [OK] $($script:TargetScope) PATH updated cleanly ($($pathRes.EntryCount) entries, $($pathRes.NewRaw.Length) chars, Kind=$($pathRes.ValueKind)).") -ForegroundColor Green
             foreach ($d in $dirsToPrepend) {
                 Write-Host ("      + $d") -ForegroundColor Gray
             }
         } catch {
-            Write-Host (" [ERROR] Failed to update User PATH: $($_.Exception.Message)") -ForegroundColor Red
+            Write-Host (" [ERROR] Failed to update $($script:TargetScope) PATH: $($_.Exception.Message)") -ForegroundColor Red
             $countFailed++
         }
     }
@@ -1496,11 +1720,12 @@ if ($selectedAction -ne '3' -and $countInstalled -gt 0) {
     Write-Host ''
 }
 
+$pathSummaryLabel = if ($script:TargetScope -eq 'Machine') { 'System PATH Fixed ' } else { 'User PATH Fixed   ' }
 Write-Host $script:DividerHeavy -ForegroundColor Cyan
 Write-Host '[SUMMARY] Execution Metrics' -ForegroundColor Cyan
 Write-Host ("  Already Up-to-Date : $countUpToDate") -ForegroundColor White
 Write-Host ("  Installed/Updated  : $countInstalled") -ForegroundColor Green
-Write-Host ("  User PATH Fixed    : $countPathFixed") -ForegroundColor Green
+Write-Host ("  $pathSummaryLabel : $countPathFixed") -ForegroundColor Green
 Write-Host ("  Skipped            : $countSkipped") -ForegroundColor Yellow
 Write-Host ("  Failed             : $countFailed") -ForegroundColor $(if ($countFailed -gt 0) { 'Red' } else { 'Gray' })
 Write-Host $script:DividerHeavy -ForegroundColor Cyan
