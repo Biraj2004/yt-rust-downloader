@@ -124,6 +124,8 @@ pub struct App {
     stats_rx: [Option<mpsc::Receiver<FolderStats>>; 2],
     registry_stats: RegistryStats,
     registry_rx: Option<mpsc::Receiver<RegistryStats>>,
+    prune_rx: Option<mpsc::Receiver<std::io::Result<usize>>>,
+    prune_status: Option<(bool, String)>,
     stats_refreshed_for_finished: bool,
     install_kind: InstallKind,
     app_update_check: Option<UpdateCheckTask>,
@@ -176,6 +178,8 @@ impl App {
             stats_rx: [None, None],
             registry_stats: RegistryStats::default(),
             registry_rx: None,
+            prune_rx: None,
+            prune_status: None,
             stats_refreshed_for_finished: false,
             install_kind: InstallKind::detect(),
             app_update_check: None,
@@ -220,6 +224,20 @@ impl App {
             ctx.request_repaint();
         });
         self.registry_rx = Some(rx);
+    }
+
+    fn prune_registry(&mut self, ctx: &Context) {
+        if self.prune_rx.is_some() || self.busy() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        self.prune_status = None;
+        thread::spawn(move || {
+            let _ = tx.send(storage::prune_missing_folders());
+            ctx.request_repaint();
+        });
+        self.prune_rx = Some(rx);
     }
 
     fn check_app_update(&mut self, ctx: &Context, manual: bool) {
@@ -478,6 +496,39 @@ impl App {
         {
             self.registry_stats = stats;
             self.registry_rx = None;
+        }
+        if let Some(rx) = &self.prune_rx {
+            let outcome = match rx.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    Some(Err(std::io::Error::other("Registry cleanup stopped.")))
+                }
+                Err(mpsc::TryRecvError::Empty) => None,
+            };
+            if let Some(result) = outcome {
+                self.prune_rx = None;
+                match result {
+                    Ok(0) => {
+                        self.prune_status = Some((
+                            false,
+                            "All tracked folders are present on mounted drives.".into(),
+                        ));
+                    }
+                    Ok(removed) => {
+                        self.prune_status = Some((
+                            false,
+                            format!(
+                                "Pruned {removed} stale {} from deleted folders.",
+                                if removed == 1 { "entry" } else { "entries" }
+                            ),
+                        ));
+                        self.refresh_registry_stats(ctx);
+                    }
+                    Err(error) => {
+                        self.prune_status = Some((true, error.to_string()));
+                    }
+                }
+            }
         }
         if let Some(task) = &self.download
             && !self.stats_refreshed_for_finished
@@ -896,66 +947,109 @@ impl App {
                     submit_requested = true;
                 }
 
+                ui.add_space(4.0);
                 let trimmed_link = link.trim();
-                if !busy && !trimmed_link.is_empty() {
-                    let playlist_flag = if video {
-                        self.video_playlist
-                    } else {
-                        self.music_playlist
-                    };
-                    let parsed = Source::parse(trimmed_link, playlist_flag);
-                    let alt_playlist = Source::parse(trimmed_link, !playlist_flag);
-                    ui.add_space(4.0);
-                    ui.horizontal_wrapped(|ui| match parsed {
-                        Ok(_) => {
-                            let label = if playlist_flag {
-                                "Valid playlist link · folder stays media-only"
-                            } else {
-                                "Valid YouTube link"
-                            };
-                            ui.label(RichText::new(label).color(GREEN).size(12.0));
-                            if !playlist_flag
-                                && alt_playlist.is_ok()
-                                && ui
-                                    .link(
-                                        RichText::new("Switch to Playlist").color(ROSE).size(12.0),
-                                    )
-                                    .action()
-                                    .clicked()
-                            {
-                                if video {
-                                    self.video_playlist = true;
+                let playlist_flag = if video {
+                    self.video_playlist
+                } else {
+                    self.music_playlist
+                };
+                ui.allocate_ui_with_layout(
+                    vec2(ui.available_width(), 20.0),
+                    Layout::left_to_right(Align::Center),
+                    |ui| {
+                        if busy {
+                            ui.label(
+                                RichText::new(
+                                    "Download active — link and options locked until finished.",
+                                )
+                                .color(DIM)
+                                .size(12.0),
+                            );
+                        } else if trimmed_link.is_empty() {
+                            ui.label(
+                                RichText::new(if playlist_flag {
+                                    "Playlist mode · folder stays media-only via C: drive registry."
                                 } else {
-                                    self.music_playlist = true;
-                                }
-                            }
-                        }
-                        Err(hint) => {
-                            if playlist_flag && alt_playlist.is_ok() {
-                                ui.label(
-                                    RichText::new("This looks like a single video link.")
-                                        .color(DIM)
-                                        .size(12.0),
-                                );
-                                if ui
-                                    .link(RichText::new("Switch to Single").color(ROSE).size(12.0))
-                                    .action()
-                                    .clicked()
-                                {
-                                    if video {
-                                        self.video_playlist = false;
+                                    "Single mode · paste a watch, short, live, or music track link."
+                                })
+                                .color(DIM)
+                                .size(12.0),
+                            );
+                        } else {
+                            let parsed = Source::parse(trimmed_link, playlist_flag);
+                            let alt_playlist = Source::parse(trimmed_link, !playlist_flag);
+                            match parsed {
+                                Ok(_) => {
+                                    let label = if playlist_flag {
+                                        "Valid playlist link · folder stays media-only"
                                     } else {
-                                        self.music_playlist = false;
+                                        "Valid YouTube link"
+                                    };
+                                    ui.label(RichText::new(label).color(GREEN).size(12.0));
+                                    if !playlist_flag
+                                        && alt_playlist.is_ok()
+                                        && ui
+                                            .link(
+                                                RichText::new("Switch to Playlist")
+                                                    .color(ROSE)
+                                                    .size(12.0),
+                                            )
+                                            .action()
+                                            .clicked()
+                                    {
+                                        if video {
+                                            self.video_playlist = true;
+                                        } else {
+                                            self.music_playlist = true;
+                                        }
                                     }
                                 }
-                            } else if trimmed_link.contains("://") || trimmed_link.contains('.') {
-                                ui.label(RichText::new(hint).color(DIM).size(12.0));
+                                Err(hint) => {
+                                    if playlist_flag && alt_playlist.is_ok() {
+                                        ui.label(
+                                            RichText::new("This looks like a single video link.")
+                                                .color(DIM)
+                                                .size(12.0),
+                                        );
+                                        if ui
+                                            .link(
+                                                RichText::new("Switch to Single")
+                                                    .color(ROSE)
+                                                    .size(12.0),
+                                            )
+                                            .action()
+                                            .clicked()
+                                        {
+                                            if video {
+                                                self.video_playlist = false;
+                                            } else {
+                                                self.music_playlist = false;
+                                            }
+                                        }
+                                    } else if trimmed_link.contains("://")
+                                        || trimmed_link.contains('.')
+                                    {
+                                        ui.add(
+                                            egui::Label::new(
+                                                RichText::new(hint).color(DIM).size(12.0),
+                                            )
+                                            .truncate(),
+                                        );
+                                    } else {
+                                        ui.label(
+                                            RichText::new("Paste a full https:// YouTube link.")
+                                                .color(DIM)
+                                                .size(12.0),
+                                        );
+                                    }
+                                }
                             }
                         }
-                    });
-                }
+                    },
+                );
 
-                ui.add_space(10.0);
+                ui.add_space(8.0);
                 let destination = self.settings.destination(media).to_owned();
                 let empty_dest = destination.as_os_str().is_empty();
                 let missing_dest = !empty_dest && !destination.is_dir();
@@ -1270,32 +1364,46 @@ impl App {
                 },
             );
 
-            if !progress.title.is_empty() && (!progress.finished || !task.playlist) {
-                ui.add_space(4.0);
-                ui.add(egui::Label::new(RichText::new(&progress.title).color(TEXT)).truncate())
-                    .on_hover_text(&progress.title);
-            } else if progress.finished
-                && task.playlist
-                && let Some(dir) = &progress.directory
-                && let Some(name) = dir.file_name()
-            {
-                let folder_name = name.to_string_lossy().into_owned();
-                ui.add_space(4.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(format!("Playlist folder: {folder_name}")).color(DIM),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(dialog::clean_path(dir));
-            }
+            ui.add_space(4.0);
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), 20.0),
+                Layout::left_to_right(Align::Center),
+                |ui| {
+                    if !progress.title.is_empty() && (!progress.finished || !task.playlist) {
+                        ui.add(
+                            egui::Label::new(RichText::new(&progress.title).color(TEXT)).truncate(),
+                        )
+                        .on_hover_text(&progress.title);
+                    } else if progress.finished
+                        && task.playlist
+                        && let Some(dir) = &progress.directory
+                        && let Some(name) = dir.file_name()
+                    {
+                        let folder_name = name.to_string_lossy().into_owned();
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("Playlist folder: {folder_name}")).color(DIM),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(dialog::clean_path(dir));
+                    } else if !progress.finished {
+                        let placeholder = if task.playlist {
+                            "Checking playlist entries against C: registry…"
+                        } else {
+                            "Fetching media stream details…"
+                        };
+                        ui.label(RichText::new(placeholder).color(DIM).size(13.0));
+                    }
+                },
+            );
 
             if !progress.finished {
                 ui.add_space(6.0);
                 let pct_text;
                 let right_label = if let Some(percent) = progress.percent {
                     pct_text = format!("{:.0}%", percent * 100.0);
-                    Some((pct_text.as_str(), ROSE, 42.0))
+                    Some((pct_text.as_str(), ROSE, 44.0))
                 } else {
                     let status = if cancelled {
                         "Stopping"
@@ -1316,22 +1424,31 @@ impl App {
                 );
             }
 
-            if task.playlist
-                && let Some(overall) = progress.playlist_fraction()
-                && !progress.finished
-                && let Some(total) = progress.item_total
-            {
-                let done = (progress.added + progress.skipped + progress.failed).min(total);
-                let label = format!("Playlist {:.0}% ({done} / {total})", overall * 100.0);
-                ui.add_space(5.0);
-                progress_bar(
-                    ui,
-                    "playlist-progress",
-                    Some(overall),
-                    6.0,
-                    ROSE.gamma_multiply(0.78),
-                    Some((&label, DIM, 112.0)),
-                );
+            if task.playlist && !progress.finished {
+                ui.add_space(4.0);
+                if let (Some(overall), Some(total)) =
+                    (progress.playlist_fraction(), progress.item_total)
+                {
+                    let done = (progress.added + progress.skipped + progress.failed).min(total);
+                    let label = format!("Playlist {:.0}% ({done} / {total})", overall * 100.0);
+                    progress_bar(
+                        ui,
+                        "playlist-progress",
+                        Some(overall),
+                        6.0,
+                        ROSE.gamma_multiply(0.78),
+                        Some((&label, DIM, 116.0)),
+                    );
+                } else {
+                    progress_bar(
+                        ui,
+                        "playlist-progress",
+                        None,
+                        6.0,
+                        ROSE.gamma_multiply(0.55),
+                        Some(("Scanning list", DIM, 116.0)),
+                    );
+                }
             }
 
             let counts = summary(progress);
@@ -1663,9 +1780,9 @@ impl App {
 fn style(ctx: &Context) -> egui::Style {
     let mut style = (*ctx.style()).clone();
     style.animation_time = 0.14;
-    style.spacing.item_spacing = vec2(9.0, 6.0);
-    style.spacing.button_padding = vec2(10.0, 6.0);
-    style.spacing.interact_size.y = 31.0;
+    style.spacing.item_spacing = vec2(8.0, 8.0);
+    style.spacing.button_padding = vec2(12.0, 6.0);
+    style.spacing.interact_size.y = 32.0;
     style.spacing.scroll = egui::style::ScrollStyle::solid();
     style.spacing.scroll.floating = false;
     style.spacing.scroll.bar_width = 7.0;
@@ -1679,9 +1796,11 @@ fn style(ctx: &Context) -> egui::Style {
     visuals.extreme_bg_color = FIELD;
     visuals.panel_fill = BACK;
     visuals.window_fill = RAIL;
+    visuals.window_stroke = Stroke::new(1.0_f32, RULE);
+    visuals.window_rounding = egui::Rounding::same(8.0);
     visuals.hyperlink_color = ROSE;
     visuals.selection.bg_fill = ROSE_BG;
-    visuals.selection.stroke = Stroke::new(1.0_f32, ROSE);
+    visuals.selection.stroke = Stroke::new(1.5_f32, ROSE);
     visuals.widgets.inactive.weak_bg_fill = FIELD;
     visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, RULE);
     visuals.widgets.hovered.weak_bg_fill = SURFACE_HOVER;
@@ -1693,7 +1812,8 @@ fn style(ctx: &Context) -> egui::Style {
     visuals.widgets.active.expansion = 0.0;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, ROSE);
     for (name, size) in [
-        (egui::TextStyle::Body, 14.5),
+        (egui::TextStyle::Heading, 28.0),
+        (egui::TextStyle::Body, 14.0),
         (egui::TextStyle::Button, 14.0),
         (egui::TextStyle::Small, 12.0),
     ] {
@@ -1702,13 +1822,16 @@ fn style(ctx: &Context) -> egui::Style {
             .insert(name, egui::FontId::proportional(size));
     }
     style
+        .text_styles
+        .insert(egui::TextStyle::Monospace, egui::FontId::monospace(12.0));
+    style
 }
 
 fn header(ui: &mut Ui, heading: &str, subtitle: &str) {
-    ui.label(RichText::new(heading).size(29.0).strong());
-    ui.add_space(2.0);
+    ui.label(RichText::new(heading).size(28.0).strong());
+    ui.add_space(4.0);
     ui.label(RichText::new(subtitle).color(DIM).size(13.5));
-    ui.add_space(15.0);
+    ui.add_space(16.0);
 }
 
 impl eframe::App for App {
@@ -1759,6 +1882,9 @@ impl App {
 
         let reg_stats = self.registry_stats;
         let state_dir = storage::state_root().ok();
+        let pruning = self.prune_rx.is_some();
+        let prune_status = self.prune_status.clone();
+        let mut prune_clicked = false;
 
         about(
             ui,
@@ -1873,6 +1999,21 @@ impl App {
                             {
                                 let _ = dialog::open_folder(dir);
                             }
+                            if reg_stats.entries > 0
+                                && icon_button(
+                                    ui,
+                                    if pruning { "Cleaning…" } else { "Prune stale" },
+                                    Icon::Refresh,
+                                    !busy && !pruning,
+                                    false,
+                                )
+                                .on_hover_text(
+                                    "Removes entries for playlist folders deleted from mounted drives while keeping unplugged drive history safe.",
+                                )
+                                .clicked()
+                            {
+                                prune_clicked = true;
+                            }
                             ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                 ui.label(
                                     RichText::new("Local registry & staging")
@@ -1911,6 +2052,14 @@ impl App {
                         )
                     };
                     ui.label(RichText::new(stats_line).color(DIM).size(13.0));
+                    if let Some((is_error, msg)) = &prune_status {
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new(msg)
+                                .color(if *is_error { RED } else { GREEN })
+                                .size(12.5),
+                        );
+                    }
                     if install_kind == InstallKind::Installed {
                         ui.add_space(4.0);
                         ui.label(
@@ -1922,6 +2071,9 @@ impl App {
                 });
             },
         );
+        if prune_clicked {
+            self.prune_registry(ctx);
+        }
     }
 }
 
@@ -1961,6 +2113,8 @@ mod tests {
             stats_rx: [None, None],
             registry_stats: RegistryStats::default(),
             registry_rx: None,
+            prune_rx: None,
+            prune_status: None,
             stats_refreshed_for_finished: false,
             install_kind: InstallKind::Portable,
             app_update_check: None,

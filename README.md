@@ -15,8 +15,8 @@
 
 Instead of bundling Chromium or WebView2, YT Rust Downloader renders natively with **Rust**, **egui/eframe**, and **Win32 APIs**—inspired by the native efficiency of [ytm-rs](https://github.com/grapedjuice/ytm-rs) and the focused downloader UX of [Seal](https://github.com/JunkFood02/Seal).
 
-- **Portable footprint.** The Windows x64 v1.0.7 executable measured 4.49 MiB, excluding external tools.
-- **Idle memory.** That build used 35.7 MiB of private memory and 76.7 MiB of working set on Windows 10 Build 19045 x64, 12 seconds after launch with no active download.
+- **Portable footprint.** The Windows x64 v1.0.7 executable measured 4.52 MiB, excluding external tools.
+- **Idle memory.** That build used 36.0 MiB of private memory and 76.7 MiB of working set on Windows 10 Build 19045 x64, 12 seconds after launch with no active download.
 - **RTSS overlay safe**: Exports `RTSSHooksCompatibility = 0` so RivaTuner Statistics Server does not draw an FPS counter inside the app window.
 - **Clean security model**: Strict YouTube/YouTube Music URL host & ID allowlist, `--ignore-config --no-plugin-dirs` subprocess isolation, Windows Job Object termination on cancel/exit, and HTTPS + SHA-256 checksum verification for managed tool downloads.
 

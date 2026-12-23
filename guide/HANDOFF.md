@@ -21,7 +21,7 @@ YT Rust Downloader is a native Windows x64 desktop app built in Rust (`egui`/`ef
 
 ## Design & resource decisions
 
-- **Desktop rendering.** Event-driven `egui` renders via `glow`. The v1.0.7 x64 EXE measured 4.49 MiB before external tools. On Windows 10 build 19045 it used 35.7 MiB of private memory and 76.7 MiB of working set 12 seconds after launch with no download running.
+- **Desktop rendering.** Event-driven `egui` renders via `glow`. The v1.0.7 x64 EXE measured 4.52 MiB before external tools. On Windows 10 build 19045 it used 36.0 MiB of private memory and 76.7 MiB of working set 12 seconds after launch with no download running.
 - **RTSS overlay suppression**: `src/main.rs` exports `RTSSHooksCompatibility = 0` via `packaging/app.def` (GNU) and `/EXPORT:RTSSHooksCompatibility,DATA` (MSVC) so RivaTuner Statistics Server skips OpenGL overlay injection.
 - **Per-item + playlist progress without overhead**: `yt-dlp` streams `YR_ITEM %(playlist_index)s %(n_entries,playlist_count)s %(title)j`, `YR_PROGRESS` (percentage, speed, downloaded/total bytes), and `YR_SAVED %(id)j %(filepath)j` inside the single lazy-playlist run—zero extra network queries and bounded string buffers in memory.
 - **Non-blocking folder metrics**: `storage::folder_stats` performs a shallow single-directory scan of non-empty media files on a background thread at startup, destination change, and download completion.

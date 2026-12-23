@@ -413,12 +413,13 @@ impl Registry {
         Ok(reg)
     }
 
-    fn append_lines(&mut self, lines: &[String]) -> io::Result<()> {
+    fn append_raw_lines(state_root: &Path, lines: &[String]) -> io::Result<usize> {
         if lines.is_empty() {
-            return Ok(());
+            return Ok(0);
         }
-        fs::create_dir_all(&self.state_root)?;
-        let need_header = match fs::metadata(&self.path) {
+        fs::create_dir_all(state_root)?;
+        let path = state_root.join(REGISTRY_FILE);
+        let need_header = match fs::metadata(&path) {
             Ok(meta) => meta.len() == 0,
             Err(error) if error.kind() == io::ErrorKind::NotFound => true,
             Err(error) => return Err(error),
@@ -426,16 +427,21 @@ impl Registry {
         let mut file = fs::OpenOptions::new()
             .create(true)
             .append(true)
-            .open(&self.path)?;
+            .open(&path)?;
         if need_header {
             writeln!(file, "{REGISTRY_HEADER}")?;
         }
         for line in lines {
             writeln!(file, "{line}")?;
-            self.total_lines += 1;
         }
         file.flush()?;
-        if self.should_compact() {
+        Ok(lines.len())
+    }
+
+    fn append_lines(&mut self, lines: &[String]) -> io::Result<()> {
+        let added = Self::append_raw_lines(&self.state_root, lines)?;
+        self.total_lines += added;
+        if added > 0 && self.should_compact() {
             let _ = self.compact();
         }
         Ok(())
@@ -833,9 +839,9 @@ impl ArchiveIndex {
         }
 
         let _lock = Registry::lock_file(&self.state_root)?;
-        let mut reg = Registry::load_locked(&self.state_root)?;
         let line = format!("+\t{}\t{id}\t{}", self.scope_id, escape_field(&name));
-        reg.append_lines(&[line])?;
+        // True O(1) append without re-reading or re-parsing the existing registry log.
+        Registry::append_raw_lines(&self.state_root, &[line])?;
         self.entries.insert(name, id.to_owned());
         Ok(())
     }
@@ -1083,6 +1089,76 @@ pub fn registry_stats_in(state_root: &Path) -> RegistryStats {
         entries,
         bytes: meta.len(),
     }
+}
+
+/// Safely prunes playlist and media entries whose folder was deleted while its parent
+/// root directory is mounted and accessible (preserving entries for unplugged drives).
+pub fn prune_missing_folders() -> io::Result<usize> {
+    prune_missing_folders_in(&state_root()?)
+}
+
+pub fn prune_missing_folders_in(state_root: &Path) -> io::Result<usize> {
+    let _lock = Registry::lock_file(state_root)?;
+    let mut reg = Registry::load_locked(state_root)?;
+    if reg.total_lines == 0 {
+        return Ok(0);
+    }
+
+    let mut removed_entries = 0usize;
+    let mut drop_playlists = Vec::new();
+    let mut drop_scopes = HashSet::new();
+
+    for (&(root_id, ref pl_id), &folder_id) in &reg.playlists {
+        let Some(root_scope) = reg.scope_by_id(root_id).cloned() else {
+            continue;
+        };
+        if !root_scope.path.is_dir() {
+            // Root drive/folder is currently unavailable (e.g. unplugged drive); preserve records.
+            continue;
+        }
+        let folder_exists = reg
+            .scope_by_id(folder_id)
+            .is_some_and(|folder| folder.path.is_dir());
+        if !folder_exists {
+            drop_playlists.push((root_id, pl_id.clone()));
+            drop_scopes.insert(folder_id);
+        }
+    }
+
+    // Also prune standalone media scopes whose parent directory is mounted and missing the scope.
+    let scope_ids: Vec<u64> = reg.keys_by_id.keys().copied().collect();
+    for scope_id in scope_ids {
+        if drop_scopes.contains(&scope_id) {
+            continue;
+        }
+        if let Some(scope) = reg.scope_by_id(scope_id)
+            && !scope.path.is_dir()
+            && scope.path.parent().is_some_and(Path::is_dir)
+        {
+            drop_scopes.insert(scope_id);
+        }
+    }
+
+    for key in drop_playlists {
+        if reg.playlists.remove(&key).is_some() {
+            removed_entries += 1;
+        }
+    }
+    for scope_id in drop_scopes {
+        if let Some(media) = reg.media.remove(&scope_id) {
+            removed_entries += media.len();
+        }
+        let still_referenced = reg.playlists.keys().any(|(r, _)| *r == scope_id)
+            || reg.playlists.values().any(|&f| f == scope_id);
+        if !still_referenced && let Some(key) = reg.keys_by_id.remove(&scope_id) {
+            reg.scopes_by_key.remove(&key);
+        }
+    }
+
+    if removed_entries > 0 || reg.dead_lines > 0 {
+        reg.compact()?;
+    }
+    Ok(removed_entries)
 }
 
 pub fn format_bytes(bytes: u64) -> String {
@@ -1397,6 +1473,43 @@ mod tests {
         let stats = registry_stats_in(state.path());
         assert_eq!(stats.entries, 10_000);
         assert_eq!(stats.folders, 1);
+    }
+
+    #[test]
+    fn prune_missing_folders_removes_deleted_playlists_but_preserves_unmounted_roots() {
+        let state = tempfile::tempdir().unwrap();
+        let mounted_root = tempfile::tempdir().unwrap();
+        let deleted_pl =
+            create_playlist_folder_in(state.path(), mounted_root.path(), "Gone", "PL_gone")
+                .unwrap();
+        let mut idx = ArchiveIndex::load_in(state.path(), &deleted_pl).unwrap();
+        let song = deleted_pl.join("Track.mp3");
+        fs::write(&song, "audio").unwrap();
+        idx.record("abcdefghijk", &song).unwrap();
+
+        // Simulate an unplugged external drive root whose folder doesn't exist right now.
+        let unmounted_parent = mounted_root.path().join("UnpluggedDrive/Music");
+        let unmounted_pl = unmounted_parent.join("Roadtrip");
+        {
+            let _lock = Registry::lock_file(state.path()).unwrap();
+            let mut reg = Registry::load_locked(state.path()).unwrap();
+            let mut pending = Vec::new();
+            let root_scope = reg.ensure_scope(&unmounted_parent, &mut pending);
+            let pl_scope = reg.ensure_scope(&unmounted_pl, &mut pending);
+            pending.push(format!("P\t{}\tPL_usb\t{}", root_scope.id, pl_scope.id));
+            pending.push(format!("+\t{}\tlmnopqrstuv\tRoad.mp3", pl_scope.id));
+            reg.append_lines(&pending).unwrap();
+        }
+
+        // Delete the playlist folder on the mounted root.
+        fs::remove_dir_all(&deleted_pl).unwrap();
+
+        let pruned = prune_missing_folders_in(state.path()).unwrap();
+        assert_eq!(pruned, 2); // 1 playlist binding + 1 media entry
+
+        let stats = registry_stats_in(state.path());
+        assert_eq!(stats.playlists, 1); // Unplugged USB playlist preserved!
+        assert_eq!(stats.entries, 1);
     }
 
     #[test]

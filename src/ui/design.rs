@@ -611,9 +611,9 @@ pub fn path_row(
                 .fill(FIELD)
                 .stroke(Stroke::new(1.0_f32, border))
                 .rounding(7.0)
-                .inner_margin(Margin::symmetric(11.0, 6.0))
+                .inner_margin(Margin::symmetric(12.0, 6.0))
                 .show(ui, |ui| {
-                    ui.set_width((box_width - 22.0).max(40.0));
+                    ui.set_width((box_width - 24.0).max(40.0));
                     ui.set_height(18.0);
                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                         ui.add(
@@ -671,9 +671,9 @@ pub fn about(
                 .show(ui, |ui| {
                     ui.image((mark, vec2(64.0, 64.0)));
                 });
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             ui.vertical(|ui| {
-                ui.label(RichText::new("YT Rust Downloader").size(29.0).strong());
+                ui.label(RichText::new("YT Rust Downloader").size(28.0).strong());
                 ui.label(
                     RichText::new("YouTube music and video downloader for Windows")
                         .color(DIM)
