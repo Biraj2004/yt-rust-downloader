@@ -1270,7 +1270,7 @@ function Install-OrUpdateTool {
             Remove-Item -LiteralPath $probeFile -Force -ErrorAction SilentlyContinue
             $targetDir = $AuditItem.InstallDirFound
         } catch {
-            Write-Host (" [INFO] $($t.Name) currently lives in read-only Program Files; installing user-local copy to $targetDir") -ForegroundColor Yellow
+            Write-Host (" [INFO] $($t.Name) currently lives in read-only Program Files; installing managed copy to $targetDir") -ForegroundColor Yellow
         }
     }
 
@@ -1539,6 +1539,27 @@ if (-not $script:CliYes) {
             $selectedIds = @($selectedItems | ForEach-Object { $_.Tool.Id })
             $audit = Invoke-FullToolsAudit
             $selectedItems = @($audit.Items | Where-Object { $selectedIds -contains $_.Tool.Id })
+            $itemsNeedingUserWork = @($selectedItems | Where-Object {
+                if ($selectedAction -eq '3') { $_.Found -and $_.NeedsPathAction }
+                else { (-not $_.Found) -or $_.NeedsBinaryAction -or $_.NeedsPathAction }
+            })
+            if ($itemsNeedingUserWork.Count -eq 0) {
+                $upCnt = ($selectedItems | Where-Object { $_.Found }).Count
+                $skCnt = $selectedItems.Count - $upCnt
+                Write-Host ''
+                Write-Host '[OK] All selected software is already up to date and configured in User PATH (HKCU).' -ForegroundColor Green
+                Write-Host $script:DividerHeavy -ForegroundColor Cyan
+                Write-Host '[SUMMARY] Execution Metrics' -ForegroundColor Cyan
+                Write-Host ("  Already Up-to-Date : $upCnt") -ForegroundColor White
+                Write-Host '  Installed/Updated  : 0' -ForegroundColor Gray
+                Write-Host '  User PATH Fixed    : 0' -ForegroundColor Gray
+                Write-Host ("  Skipped            : $skCnt") -ForegroundColor $(if ($skCnt -gt 0) { 'Yellow' } else { 'Gray' })
+                Write-Host '  Failed             : 0' -ForegroundColor Gray
+                Write-Host $script:DividerHeavy -ForegroundColor Cyan
+                Write-Host ''
+                Write-Host '[SUCCESS] Environment verification complete. Nothing needed updating.' -ForegroundColor Green
+                Exit-Script 0
+            }
         } elseif ($confirm -notmatch '^(?i:y|yes)$') {
             Write-Host ''
             Write-Host '[CANCELLED] Execution cancelled by user. No files or Environment PATH entries were modified.' -ForegroundColor Yellow
@@ -1650,7 +1671,8 @@ try {
         }
 
         if (-not $item.NeedsBinaryAction -and $item.Found) {
-            Write-Host (" [OK] Already up to date (v$($item.InstalledVersion.Display)). Skipping download.") -ForegroundColor Green
+            $verLabel = if ($item.InstalledVersion) { "v$($item.InstalledVersion.Display)" } else { 'version unknown' }
+            Write-Host (" [OK] Already up to date ($verLabel). Skipping download.") -ForegroundColor Green
             $countUpToDate++
             $targetForPath = if ($item.InstallDirFound) { $item.InstallDirFound } else { $t.InstallDir }
             if ($item.NeedsPathAction) {
