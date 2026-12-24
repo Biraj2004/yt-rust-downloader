@@ -19,7 +19,8 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::{
-        ICON_BIG, IMAGE_ICON, LR_DEFAULTSIZE, LR_SHARED, LoadImageW, SendMessageW, WM_SETICON,
+        GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, LoadImageW, SM_CXICON,
+        SM_CXSMICON, SM_CYICON, SM_CYSMICON, SendMessageW, WM_SETICON,
     },
 };
 
@@ -35,20 +36,46 @@ fn set_taskbar_icon(context: &eframe::CreationContext<'_>) {
     let RawWindowHandle::Win32(window) = handle.as_raw() else {
         return;
     };
-    // Resource 1 is the shared application icon compiled from packaging/app.rc.
+    // Resource 1 is the shared multi-resolution icon compiled from packaging/app.rc.
     unsafe {
         let module = GetModuleHandleW(std::ptr::null());
         if !module.is_null() {
-            let icon = LoadImageW(
+            let big_w = GetSystemMetrics(SM_CXICON).max(32);
+            let big_h = GetSystemMetrics(SM_CYICON).max(32);
+            let big_icon = LoadImageW(
                 module,
                 std::ptr::without_provenance(1),
                 IMAGE_ICON,
-                0,
-                0,
-                LR_DEFAULTSIZE | LR_SHARED,
+                big_w,
+                big_h,
+                LR_SHARED,
             );
-            if !icon.is_null() {
-                SendMessageW(window.hwnd.get() as _, WM_SETICON, ICON_BIG as _, icon as _);
+            if !big_icon.is_null() {
+                SendMessageW(
+                    window.hwnd.get() as _,
+                    WM_SETICON,
+                    ICON_BIG as _,
+                    big_icon as _,
+                );
+            }
+
+            let small_w = GetSystemMetrics(SM_CXSMICON).max(16);
+            let small_h = GetSystemMetrics(SM_CYSMICON).max(16);
+            let small_icon = LoadImageW(
+                module,
+                std::ptr::without_provenance(1),
+                IMAGE_ICON,
+                small_w,
+                small_h,
+                LR_SHARED,
+            );
+            if !small_icon.is_null() {
+                SendMessageW(
+                    window.hwnd.get() as _,
+                    WM_SETICON,
+                    ICON_SMALL as _,
+                    small_icon as _,
+                );
             }
         }
     }
