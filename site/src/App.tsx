@@ -225,6 +225,11 @@ const credits = [
     "https://jrsoftware.org/inno-setup/",
   ],
   ["Motion", "UI & screenshot transitions", "https://motion.dev/"],
+  [
+    "Rustyard",
+    "Verified build listing & Rust app distribution",
+    "https://rustyard.store/apps/yt-rust-downloader/",
+  ],
 ];
 
 function ReleaseLink({
@@ -853,8 +858,8 @@ export default function App() {
               </a>
             </div>
             <p className="text-[0.83rem] text-muted tabular-nums">
-              Per-user Setup (native unins000.exe) &amp; Portable EXE · Windows
-              10 &amp; 11 x64 · MIT licensed
+              Per-user Setup (native unins000.exe) &amp; Portable EXE · Verified
+              on Rustyard · Windows 10 &amp; 11 x64 · MIT licensed
             </p>
           </motion.section>
 
@@ -999,6 +1004,10 @@ export default function App() {
                   <CopyPathField
                     label="Settings, registry & app-managed tools"
                     value="%LOCALAPPDATA%\YT Rust Downloader"
+                  />
+                  <CopyPathField
+                    label="Install via Rustyard CLI (Verified build)"
+                    value="rustyard install yt-rust-downloader"
                   />
                 </dl>
 

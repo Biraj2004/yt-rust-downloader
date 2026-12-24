@@ -13,8 +13,20 @@
   <a href="LICENSE">MIT</a>
 </p>
 <p align="center">
+  <a href="https://github.com/Biraj2004/yt-rust-downloader/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Biraj2004/yt-rust-downloader?style=flat&color=f8a9b9&label=Release" alt="Latest release">
+  </a>
   <a href="https://rustyard.store/apps/yt-rust-downloader/">
     <img src="https://rustyard.store/badge.svg" alt="Listed on Rustyard">
+  </a>
+  <a href="https://biraj2004.github.io/yt-rust-downloader/">
+    <img src="https://img.shields.io/badge/Platform-Windows%20x64-52313d?style=flat" alt="Windows x64">
+  </a>
+  <a href="https://www.rust-lang.org/">
+    <img src="https://img.shields.io/badge/Language-Rust-de5b33?style=flat&logo=rust&logoColor=white" alt="Written in Rust">
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/github/license/Biraj2004/yt-rust-downloader?style=flat&color=392831&label=License" alt="MIT License">
   </a>
 </p>
 
