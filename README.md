@@ -5,11 +5,17 @@
 <p align="center">A fast, lightweight native Windows app for saving YouTube music and video without Electron overhead.</p>
 <p align="center">
   <a href="https://biraj2004.github.io/yt-rust-downloader/">Website</a> ·
+  <a href="https://rustyard.store/apps/yt-rust-downloader/">Rustyard</a> ·
   <a href="https://github.com/Biraj2004/yt-rust-downloader/releases">Releases</a> ·
   <a href="guide/USAGE.md">User guide</a> ·
   <a href="guide/BUILD.md">Build from source</a> ·
   <a href="https://github.com/Biraj2004/yt-rust-downloader/issues/new/choose">Report an issue</a> ·
   <a href="LICENSE">MIT</a>
+</p>
+<p align="center">
+  <a href="https://rustyard.store/apps/yt-rust-downloader/">
+    <img src="https://rustyard.store/badge.svg" alt="Listed on Rustyard">
+  </a>
 </p>
 
 ## Why native Rust
@@ -35,7 +41,11 @@ See the [User guide](guide/USAGE.md), [Architecture & verification handoff](guid
 
 ## Run on Windows
 
-Download either Windows x64 build from [Releases](https://github.com/Biraj2004/yt-rust-downloader/releases):
+Download either Windows x64 build from [Releases](https://github.com/Biraj2004/yt-rust-downloader/releases), or install via [Rustyard](https://rustyard.store/apps/yt-rust-downloader/) (**Verified build**):
+
+```powershell
+rustyard install yt-rust-downloader
+```
 
 | Release file | What it does | Best for |
 | --- | --- | --- |

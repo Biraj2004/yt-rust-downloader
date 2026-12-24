@@ -1029,6 +1029,12 @@ export default function App() {
                   />
                   <a
                     className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3.5 py-2 text-[0.91rem] font-medium text-ink transition-colors hover:bg-surface hover:text-rose"
+                    href="https://rustyard.store/apps/yt-rust-downloader/"
+                  >
+                    Verified on Rustyard <ArrowUpRight aria-hidden="true" />
+                  </a>
+                  <a
+                    className="inline-flex min-h-11 items-center gap-1.5 rounded-lg px-3.5 py-2 text-[0.91rem] font-medium text-ink transition-colors hover:bg-surface hover:text-rose"
                     href={GUIDE}
                   >
                     Read the user guide <ArrowUpRight aria-hidden="true" />
@@ -1162,6 +1168,12 @@ export default function App() {
         <span className="me-auto text-ink tabular-nums">
           YT Rust Downloader · v{version}
         </span>
+        <a
+          href="https://rustyard.store/apps/yt-rust-downloader/"
+          className="inline-flex min-h-9 items-center transition-colors hover:text-rose"
+        >
+          Rustyard
+        </a>
         <a
           href={REPO + "/issues/new/choose"}
           className="inline-flex min-h-9 items-center transition-colors hover:text-rose"
